@@ -53,7 +53,7 @@ public class ShipyardBlock extends HorizontalDirectionalBlock implements EntityB
     protected InteractionResult useWithoutItem(BlockState state, Level level, BlockPos pos,
                                                Player player, BlockHitResult hit) {
         if (level.isClientSide) {
-            ClientScreens.openShipyard();
+            ClientScreens.openShipyard(pos);
         }
         return InteractionResult.sidedSuccess(level.isClientSide);
     }

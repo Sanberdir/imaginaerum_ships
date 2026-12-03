@@ -1,17 +1,14 @@
-package imaginaerum_ships.common.init.blocks.InitBlocksShips.events_block;
+package imaginaerum_ships.common.init.blocks.InitBlocksShips.area_ships;
 
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import imaginaerum_ships.ImaginaerumShips;
 import imaginaerum_ships.common.init.blocks.InitBlocksShips.InitBlocksShips;
-import imaginaerum_ships.common.init.blocks.InitBlocksShips.custom.ShipyardArea;
 import imaginaerum_ships.common.init.blocks.InitBlocksShips.custom.ShipyardBlock;
 import imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.ShipyardBlockEntity;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
-import net.minecraft.client.renderer.debug.DebugRenderer;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.Direction;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;

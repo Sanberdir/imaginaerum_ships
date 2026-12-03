@@ -1,9 +1,10 @@
 package imaginaerum_ships.common.init.blocks.InitBlocksShips.screens;
 
 import net.minecraft.client.Minecraft;
+import net.minecraft.core.BlockPos;
 
 public class ClientScreens {
-    public static void openShipyard() {
-        Minecraft.getInstance().setScreen(new ShipyardScreen());
+    public static void openShipyard(BlockPos pos) {
+        Minecraft.getInstance().setScreen(new ShipyardScreen(pos));
     }
 }

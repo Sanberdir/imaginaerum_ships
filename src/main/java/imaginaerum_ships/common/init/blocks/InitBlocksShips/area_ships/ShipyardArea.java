@@ -1,4 +1,4 @@
-package imaginaerum_ships.common.init.blocks.InitBlocksShips.custom;
+package imaginaerum_ships.common.init.blocks.InitBlocksShips.area_ships;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;

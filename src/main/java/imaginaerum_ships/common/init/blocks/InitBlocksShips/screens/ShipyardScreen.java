@@ -1,25 +1,35 @@
 package imaginaerum_ships.common.init.blocks.InitBlocksShips.screens;
 
+import imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.InstallShipPayload;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
+import net.neoforged.neoforge.network.PacketDistributor;
 
 public class ShipyardScreen extends Screen {
     private static final int W = 256, H = 180;
     private static final int LEFT_W = W * 5 / 8; // 160, правые 96 px зарезервированы
     private int left, top;
 
-    public ShipyardScreen() {
-        super(Component.translatable("gui.imaginaerum_ships.shipyard.title"));
-    }
+    private final BlockPos pos;
 
+    public ShipyardScreen(BlockPos pos) {
+        super(Component.translatable("gui.imaginaerum_ships.shipyard.title"));
+        this.pos = pos;
+    }
     @Override
     protected void init() {
         left = (width - W) / 2;
         top = (height - H) / 2;
+
         addRenderableWidget(Button.builder(
-                        Component.translatable("gui.imaginaerum_ships.shipyard.install"), b -> {})
+                        Component.translatable("gui.imaginaerum_ships.shipyard.install"),
+                        b -> {
+                            PacketDistributor.sendToServer(new InstallShipPayload(pos));
+                            onClose();
+                        })
                 .bounds(left + 8, top + H - 28, LEFT_W - 16, 20).build());
     }
 
