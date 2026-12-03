@@ -1,0 +1,44 @@
+package imaginaerum_ships.common.init.blocks.InitBlocksShips.screens;
+
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.network.chat.Component;
+
+public class ShipyardScreen extends Screen {
+    private static final int W = 256, H = 180;
+    private static final int LEFT_W = W * 5 / 8; // 160, правые 96 px зарезервированы
+    private int left, top;
+
+    public ShipyardScreen() {
+        super(Component.translatable("gui.imaginaerum_ships.shipyard.title"));
+    }
+
+    @Override
+    protected void init() {
+        left = (width - W) / 2;
+        top = (height - H) / 2;
+        addRenderableWidget(Button.builder(
+                        Component.translatable("gui.imaginaerum_ships.shipyard.install"), b -> {})
+                .bounds(left + 8, top + H - 28, LEFT_W - 16, 20).build());
+    }
+
+    @Override
+    public void renderBackground(GuiGraphics g, int mx, int my, float pt) {
+        super.renderBackground(g, mx, my, pt);
+        panel(g, left, top, W, H, false);                        // общая панель
+        panel(g, left + 8, top + 20, LEFT_W - 16, H - 54, true); // рамка 5/8
+        g.drawString(font, title, left + 8, top + 7, 0x404040, false);
+        // правая область (left + LEFT_W .. left + W - 8) свободна под будущий функционал
+    }
+
+    private static void panel(GuiGraphics g, int x, int y, int w, int h, boolean inset) {
+        int hi = inset ? 0xFF373737 : 0xFFFFFFFF, lo = inset ? 0xFFFFFFFF : 0xFF555555;
+        g.fill(x, y, x + w, y + h, inset ? 0xFF8B8B8B : 0xFFC6C6C6);
+        g.fill(x, y, x + w, y + 1, hi);         g.fill(x, y, x + 1, y + h, hi);
+        g.fill(x, y + h - 1, x + w, y + h, lo); g.fill(x + w - 1, y, x + w, y + h, lo);
+    }
+
+    @Override
+    public boolean isPauseScreen() { return false; }
+}

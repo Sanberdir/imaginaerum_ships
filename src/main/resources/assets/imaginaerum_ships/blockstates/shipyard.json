@@ -1,0 +1,8 @@
+{
+  "variants": {
+    "facing=north": { "model": "imaginaerum_ships:block/shipyard" },
+    "facing=east":  { "model": "imaginaerum_ships:block/shipyard", "y": 90 },
+    "facing=south": { "model": "imaginaerum_ships:block/shipyard", "y": 180 },
+    "facing=west":  { "model": "imaginaerum_ships:block/shipyard", "y": 270 }
+  }
+}

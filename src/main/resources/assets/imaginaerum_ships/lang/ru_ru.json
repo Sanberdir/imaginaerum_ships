@@ -1,5 +1,6 @@
 {
-  "itemGroup.imaginaerum_ships": "Example Mod Tab",
-  "block.imaginaerum_ships.example_block": "Example Block",
-  "item.imaginaerum_ships.example_item": "Example Item"
+  "creativetab.ships.tabs": "Imaginaerum Корабли",
+  "block.imaginaerum_ships.shipyard": "Верфь",
+  "gui.imaginaerum_ships.shipyard.title": "Верфь",
+  "gui.imaginaerum_ships.shipyard.install": "Установить"
 }

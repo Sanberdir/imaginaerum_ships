@@ -1,0 +1,9 @@
+{
+  "parent": "minecraft:block/orientable_with_bottom",
+  "textures": {
+    "top": "imaginaerum_ships:block/shipyard_top",
+    "bottom": "imaginaerum_ships:block/shipyard_bottom",
+    "side": "imaginaerum_ships:block/shipyard_side",
+    "front": "imaginaerum_ships:block/shipyard_front"
+  }
+}

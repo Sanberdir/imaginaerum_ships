@@ -1,5 +1,6 @@
 {
-  "itemGroup.imaginaerum_ships": "Example Mod Tab",
-  "block.imaginaerum_ships.example_block": "Example Block",
-  "item.imaginaerum_ships.example_item": "Example Item"
+    "creativetab.ships.tabs": "Imaginaerum Ships",
+    "block.imaginaerum_ships.shipyard": "Shipyard",
+    "gui.imaginaerum_ships.shipyard.title": "Shipyard",
+    "gui.imaginaerum_ships.shipyard.install": "Install"
 }
