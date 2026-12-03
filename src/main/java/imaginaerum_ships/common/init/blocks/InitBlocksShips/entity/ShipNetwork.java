@@ -20,6 +20,9 @@ public class ShipNetwork {
         registrar.playToServer(PlaceOnShipPayload.TYPE, PlaceOnShipPayload.STREAM_CODEC, (p, ctx) -> {
             if (ctx.player() instanceof ServerPlayer sp) ShipActions.place(sp, p);
         });
+        registrar.playToServer(ShipBreakPayload.TYPE, ShipBreakPayload.STREAM_CODEC, (p, ctx) -> {
+            if (ctx.player() instanceof ServerPlayer sp) ShipBreaking.handle(sp, p);
+        });
         registrar.playToServer(DisassembleShipPayload.TYPE, DisassembleShipPayload.STREAM_CODEC, (p, ctx) -> {
             if (ctx.player() instanceof ServerPlayer sp) ShipActions.disassemble(sp, p.shipId());
         });

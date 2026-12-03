@@ -16,7 +16,6 @@ public class ShipPartEntity extends Entity implements IEntityWithComplexSpawn {
 
     public ShipPartEntity(EntityType<?> type, Level level) {
         super(type, level);
-        this.noPhysics = true;
     }
 
     public void init(int shipId, AABB local) {
