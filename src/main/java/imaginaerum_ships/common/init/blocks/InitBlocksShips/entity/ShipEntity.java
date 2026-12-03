@@ -59,15 +59,7 @@ public class ShipEntity extends Entity implements IEntityWithComplexSpawn {
         else blockEntities.put(local, tag);
     }
 
-    /** Удалить блок без пересчёта размеров (для кейка) */
-    public boolean removeBlockInPlace(BlockPos local) {
-        if (level().isClientSide || blocks.remove(local) == null) return false;
-        blockEntities.remove(local);
-        for (ShipPartEntity p : findParts()) p.discard();
-        spawnParts();
-        PacketDistributor.sendToPlayersTrackingEntity(this, ShipSyncPayload.of(this));
-        return true;
-    }
+
     /** Только сервер: заменить состояния существующих блоков */
     public boolean replaceBlocks(Map<BlockPos, BlockState> changes) {
         if (level().isClientSide) return false;
@@ -279,8 +271,13 @@ public class ShipEntity extends Entity implements IEntityWithComplexSpawn {
 
     private void spawnParts() {
         partsSpawned = true;
+
         for (AABB box : ShipCollision.boxes(blocks)) {
-            ShipPartEntity part = new ShipPartEntity(InitEntitiesShips.SHIP_PART.get(), level());
+            ShipPartEntity part = new ShipPartEntity(
+                    InitEntitiesShips.SHIP_PART.get(),
+                    level()
+            );
+
             part.init(getId(), box);
             part.follow(this);
             level().addFreshEntity(part);
@@ -406,10 +403,12 @@ public class ShipEntity extends Entity implements IEntityWithComplexSpawn {
                     be.setChanged();
                 }
             } else {
-                for (ItemStack drop : Block.getDrops(s, level, wp, null)) {
-                    if (beTag != null && drop.is(s.getBlock().asItem())) {
-                        drop.set(DataComponents.BLOCK_ENTITY_DATA, CustomData.of(beTag.copy()));
-                    }
+                BlockEntity tempBe = null;
+                if (beTag != null) {
+                    tempBe = BlockEntity.loadStatic(wp, s, beTag.copy(), level.registryAccess());
+                }
+                List<ItemStack> drops = Block.getDrops(s, level, wp, tempBe);
+                for (ItemStack drop : drops) {
                     Block.popResource(level, wp, drop);
                 }
             }
