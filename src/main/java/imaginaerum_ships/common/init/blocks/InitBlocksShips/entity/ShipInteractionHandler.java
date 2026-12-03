@@ -36,11 +36,15 @@ public class ShipInteractionHandler {
         InteractionHand hand = event.getHand();
         ItemStack stack = player.getItemInHand(hand);
 
-        if (stack.isEmpty() && player.isShiftKeyDown() && hand == InteractionHand.MAIN_HAND) {
+// пустая основная рука при блоке во второй: уступаем ход второй руке
+        if (stack.isEmpty() && hand == InteractionHand.MAIN_HAND && !player.getOffhandItem().isEmpty()) return;
+
+        if (stack.isEmpty() && player.isShiftKeyDown() && player.getOffhandItem().isEmpty()) {
             PacketDistributor.sendToServer(new DisassembleShipPayload(hit.ship().getId()));
-        } else if (stack.getItem() instanceof BlockItem bi && !(bi.getBlock() instanceof EntityBlock)) {
+        } else if (ShipInteractions.isInteractive(stack)) {
+            Vec3 localHit = hit.location().subtract(hit.ship().position());
             PacketDistributor.sendToServer(new PlaceOnShipPayload(
-                    hit.ship().getId(), hit.pos().relative(hit.face()), hit.face(), hand == InteractionHand.OFF_HAND));
+                    hit.ship().getId(), hit.pos(), hit.face(), localHit, hand == InteractionHand.OFF_HAND));
         } else {
             return;
         }

@@ -33,8 +33,10 @@ public class ShipEntity extends Entity implements IEntityWithComplexSpawn {
     public static final int MAX_SIZE = 32;
     private static final double DRAFT = 1.0;
     private static final double MAX_SPEED = 0.05;
-    private static final double BOB = 0.04;
-
+    private static final double BOB = 0;
+    // клиентская трещина (рисуется в рендере)
+    public BlockPos crackPos;
+    public int crackStage = -1;
     private final Map<BlockPos, BlockState> blocks = new LinkedHashMap<>();
     private int sizeX, sizeY, sizeZ;
     private boolean partsSpawned;
@@ -44,7 +46,52 @@ public class ShipEntity extends Entity implements IEntityWithComplexSpawn {
         super(type, level);
         this.noPhysics = true;
     }
+    /** Только сервер: заменить состояния существующих блоков */
+    public boolean replaceBlocks(Map<BlockPos, BlockState> changes) {
+        if (level().isClientSide) return false;
+        for (BlockPos p : changes.keySet()) if (!blocks.containsKey(p)) return false;
+        for (ShipPartEntity part : findParts()) part.discard();
+        blocks.putAll(changes);
+        spawnParts();   // коллизия берётся из новых состояний
+        PacketDistributor.sendToPlayersTrackingEntity(this, ShipSyncPayload.of(this));
+        return true;
+    }
 
+    public boolean replaceBlock(BlockPos local, BlockState state) {
+        return replaceBlocks(Map.of(local, state));
+    }
+    /** Только сервер */
+    public boolean removeBlock(BlockPos local) {
+        if (level().isClientSide || blocks.remove(local) == null) return false;
+
+        for (ShipPartEntity p : findParts()) p.discard();   // по старым размерам
+        if (blocks.isEmpty()) { discard(); return true; }
+
+        int minX = Integer.MAX_VALUE, minY = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE;
+        int maxX = Integer.MIN_VALUE, maxY = Integer.MIN_VALUE, maxZ = Integer.MIN_VALUE;
+        for (BlockPos p : blocks.keySet()) {
+            minX = Math.min(minX, p.getX()); maxX = Math.max(maxX, p.getX());
+            minY = Math.min(minY, p.getY()); maxY = Math.max(maxY, p.getY());
+            minZ = Math.min(minZ, p.getZ()); maxZ = Math.max(maxZ, p.getZ());
+        }
+        if (minX != 0 || minY != 0 || minZ != 0) {
+            Map<BlockPos, BlockState> shifted = new LinkedHashMap<>();
+            for (Map.Entry<BlockPos, BlockState> e : blocks.entrySet()) {
+                shifted.put(e.getKey().offset(-minX, -minY, -minZ), e.getValue());
+            }
+            blocks.clear();
+            blocks.putAll(shifted);
+            setPos(getX() + minX, getY() + minY, getZ() + minZ);
+        }
+        sizeX = maxX - minX + 1;
+        sizeY = maxY - minY + 1;
+        sizeZ = maxZ - minZ + 1;
+        setBoundingBox(makeBoundingBox());
+
+        spawnParts();
+        PacketDistributor.sendToPlayersTrackingEntity(this, ShipSyncPayload.of(this));
+        return true;
+    }
     public void setBlocks(Map<BlockPos, BlockState> map, int sx, int sy, int sz) {
         blocks.clear();
         blocks.putAll(map);
