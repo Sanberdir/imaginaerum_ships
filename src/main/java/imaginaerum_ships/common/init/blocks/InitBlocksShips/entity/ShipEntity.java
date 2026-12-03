@@ -2,6 +2,7 @@ package imaginaerum_ships.common.init.blocks.InitBlocksShips.entity;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
@@ -16,8 +17,11 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.component.CustomData;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.material.FluidState;
@@ -45,6 +49,24 @@ public class ShipEntity extends Entity implements IEntityWithComplexSpawn {
     public ShipEntity(EntityType<?> type, Level level) {
         super(type, level);
         this.noPhysics = true;
+    }
+    private final Map<BlockPos, CompoundTag> blockEntities = new LinkedHashMap<>();
+
+    public CompoundTag getBlockEntityData(BlockPos local) { return blockEntities.get(local); }
+
+    public void setBlockEntityData(BlockPos local, CompoundTag tag) {
+        if (tag == null) blockEntities.remove(local);
+        else blockEntities.put(local, tag);
+    }
+
+    /** Удалить блок без пересчёта размеров (для кейка) */
+    public boolean removeBlockInPlace(BlockPos local) {
+        if (level().isClientSide || blocks.remove(local) == null) return false;
+        blockEntities.remove(local);
+        for (ShipPartEntity p : findParts()) p.discard();
+        spawnParts();
+        PacketDistributor.sendToPlayersTrackingEntity(this, ShipSyncPayload.of(this));
+        return true;
     }
     /** Только сервер: заменить состояния существующих блоков */
     public boolean replaceBlocks(Map<BlockPos, BlockState> changes) {
@@ -265,13 +287,24 @@ public class ShipEntity extends Entity implements IEntityWithComplexSpawn {
             BlockPos wp = base.offset(e.getKey());
             BlockState old = level.getBlockState(wp);
             BlockState s = e.getValue();
+            CompoundTag beTag = blockEntities.get(e.getKey());
+
             if (old.isAir() || old.canBeReplaced()) {
                 if (s.hasProperty(BlockStateProperties.WATERLOGGED)) {
                     s = s.setValue(BlockStateProperties.WATERLOGGED, old.getFluidState().is(Fluids.WATER));
                 }
                 level.setBlock(wp, s, Block.UPDATE_ALL);
+                if (beTag != null && level.getBlockEntity(wp) instanceof BlockEntity be) {
+                    be.loadWithComponents(beTag.copy(), level.registryAccess());
+                    be.setChanged();
+                }
             } else {
-                Block.dropResources(s, level, wp);   // ячейка занята: блок выпадает предметом
+                for (ItemStack drop : Block.getDrops(s, level, wp, null)) {
+                    if (beTag != null && drop.is(s.getBlock().asItem())) {
+                        drop.set(DataComponents.BLOCK_ENTITY_DATA, CustomData.of(beTag.copy()));
+                    }
+                    Block.popResource(level, wp, drop);
+                }
             }
         }
         discard();
@@ -290,6 +323,18 @@ public class ShipEntity extends Entity implements IEntityWithComplexSpawn {
             t.put("state", NbtUtils.writeBlockState(e.getValue()));
             list.add(t);
         }
+        if (!blockEntities.isEmpty()) {
+            ListTag beList = new ListTag();
+            for (Map.Entry<BlockPos, CompoundTag> e : blockEntities.entrySet()) {
+                CompoundTag t = new CompoundTag();
+                t.putInt("x", e.getKey().getX());
+                t.putInt("y", e.getKey().getY());
+                t.putInt("z", e.getKey().getZ());
+                t.put("tag", e.getValue().copy());
+                beList.add(t);
+            }
+            tag.put("BlockEntities", beList);
+        }
         tag.put("Blocks", list);
     }
 
@@ -302,6 +347,12 @@ public class ShipEntity extends Entity implements IEntityWithComplexSpawn {
             CompoundTag c = (CompoundTag) t;
             blocks.put(new BlockPos(c.getInt("x"), c.getInt("y"), c.getInt("z")),
                     NbtUtils.readBlockState(lookup, c.getCompound("state")));
+        }
+        blockEntities.clear();
+        for (Tag t : tag.getList("BlockEntities", Tag.TAG_COMPOUND)) {
+            CompoundTag c = (CompoundTag) t;
+            blockEntities.put(new BlockPos(c.getInt("x"), c.getInt("y"), c.getInt("z")),
+                    c.getCompound("tag").copy());
         }
         setBoundingBox(makeBoundingBox());
     }

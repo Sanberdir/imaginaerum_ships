@@ -3,7 +3,6 @@ package imaginaerum_ships;
 import imaginaerum_ships.common.init.blocks.InitBlocksShips.InitBlocksShips;
 import imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.InitBlockEntitiesShips;
 import imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.InitEntitiesShips;
-import imaginaerum_ships.common.init.entity.EntityShips;
 import imaginaerum_ships.common.init.item.InitItemsShips;
 import imaginaerum_ships.common.init.tab_menu.TabShips;
 import net.neoforged.api.distmarker.Dist;
@@ -30,7 +29,6 @@ public class ImaginaerumShips {
         InitBlocksShips.BLOCKS.register(modEventBus);
         InitItemsShips.ITEMS.register(modEventBus);
         TabShips.CREATIVE_MODE_TAB.register(modEventBus);
-        EntityShips.ENTITIES.register(modEventBus);
         InitBlockEntitiesShips.BLOCK_ENTITIES.register(modEventBus);
         InitEntitiesShips.ENTITIES.register(modEventBus);
         NeoForge.EVENT_BUS.register(this);

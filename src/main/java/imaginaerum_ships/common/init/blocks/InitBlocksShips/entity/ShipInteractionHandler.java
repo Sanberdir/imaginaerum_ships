@@ -6,7 +6,9 @@ import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.level.block.EntityBlock;
+import net.minecraft.world.level.block.*;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.api.distmarker.Dist;
@@ -39,9 +41,19 @@ public class ShipInteractionHandler {
 // пустая основная рука при блоке во второй: уступаем ход второй руке
         if (stack.isEmpty() && hand == InteractionHand.MAIN_HAND && !player.getOffhandItem().isEmpty()) return;
 
-        if (stack.isEmpty() && player.isShiftKeyDown() && player.getOffhandItem().isEmpty()) {
-            PacketDistributor.sendToServer(new DisassembleShipPayload(hit.ship().getId()));
-        } else if (ShipInteractions.isInteractive(stack)) {
+        BlockState clicked = hit.ship().getBlocks().get(hit.pos());
+        boolean interactiveBlock = clicked != null && (
+                clicked.hasProperty(BlockStateProperties.POWERED)
+                        || clicked.hasProperty(BlockStateProperties.LIT)
+                        || clicked.hasProperty(BlockStateProperties.OPEN)
+                        || clicked.hasProperty(RepeaterBlock.DELAY)
+                        || clicked.hasProperty(ComparatorBlock.MODE)
+                        || clicked.hasProperty(DaylightDetectorBlock.INVERTED)
+                        || clicked.hasProperty(CakeBlock.BITES));
+
+        if (stack.isEmpty() && !player.isShiftKeyDown() && !interactiveBlock
+                && player.getOffhandItem().isEmpty()) return;
+        else if (ShipInteractions.isInteractive(stack)) {
             Vec3 localHit = hit.location().subtract(hit.ship().position());
             PacketDistributor.sendToServer(new PlaceOnShipPayload(
                     hit.ship().getId(), hit.pos(), hit.face(), localHit, hand == InteractionHand.OFF_HAND));

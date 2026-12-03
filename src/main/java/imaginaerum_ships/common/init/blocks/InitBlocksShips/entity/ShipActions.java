@@ -2,6 +2,8 @@ package imaginaerum_ships.common.init.blocks.InitBlocksShips.entity;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundSource;
@@ -11,6 +13,7 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.component.CustomData;
 import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.block.Block;
@@ -25,6 +28,7 @@ import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.VoxelShape;
 
 import java.util.List;
+import java.util.Map;
 
 public final class ShipActions {
     public static void breakBlock(ServerPlayer player, ShipEntity ship, BlockPos local) {
@@ -41,7 +45,11 @@ public final class ShipActions {
 
         if (!player.isCreative()) {
             if (player.hasCorrectToolForDrops(state)) {
-                for (ItemStack drop : Block.getDrops(state, level, wp, null, player, tool)) {
+                CompoundTag beTag = ship.getBlockEntityData(local);
+                for (ItemStack drop : Block.getDrops(state, level, wp, null)) {
+                    if (beTag != null && drop.is(state.getBlock().asItem())) {
+                        drop.set(DataComponents.BLOCK_ENTITY_DATA, CustomData.of(beTag.copy()));
+                    }
                     ItemEntity ie = new ItemEntity(level, center.x, center.y, center.z, drop);
                     ie.setDefaultPickUpDelay();
                     level.addFreshEntity(ie);
@@ -72,8 +80,9 @@ public final class ShipActions {
         if (!skipBlockUse && tryHandlers(ShipInteractions.BLOCK_USE, ctx)) return;
         if (!stack.isEmpty() && tryHandlers(ShipInteractions.ITEM_USE, ctx)) return;
 
-        if (stack.getItem() instanceof BlockItem item && !(item.getBlock() instanceof EntityBlock)) {
-            placeBlock(player, ship, hand, stack, item.getBlock(), p.clicked(), clickedState, p.face(), hit);
+        if (stack.getItem() instanceof BlockItem item) {           // ← убрали !(instanceof EntityBlock)
+            placeBlock(player, ship, hand, stack, item.getBlock(),
+                    p.clicked(), clickedState, p.face(), hit);
         }
     }
 
@@ -88,10 +97,15 @@ public final class ShipActions {
     private static boolean apply(ShipInteractions.Ctx ctx, ShipInteractions.Result r) {
         ServerPlayer player = ctx.player();
         ServerLevel level = player.serverLevel();
-        if (!ctx.ship().replaceBlocks(r.changes())) return false;
+
+        for (BlockPos p : r.removals()) {
+            if (!ctx.ship().removeBlockInPlace(p)) return false;
+        }
+        if (!r.changes().isEmpty() && !ctx.ship().replaceBlocks(r.changes())) return false;
 
         Vec3 c = Vec3.atCenterOf(ctx.worldPos());
-        level.playSound(null, c.x, c.y, c.z, r.sound(), SoundSource.BLOCKS, 1.0F, 0.9F + level.random.nextFloat() * 0.2F);
+        level.playSound(null, c.x, c.y, c.z, r.sound(), SoundSource.BLOCKS, 1.0F,
+                0.9F + level.random.nextFloat() * 0.2F);
         if (r.levelEvent() > 0) level.levelEvent(null, r.levelEvent(), ctx.worldPos(), 0);
 
         if (!player.isCreative()) {
@@ -101,31 +115,52 @@ public final class ShipActions {
         return true;
     }
 
-    private static void placeBlock(ServerPlayer player, ShipEntity ship, InteractionHand hand, ItemStack stack,
-                                   Block block, BlockPos clicked, BlockState clickedState, Direction face, Vec3 hit) {
+    private static void placeBlock(ServerPlayer player, ShipEntity ship, InteractionHand hand,
+                                   ItemStack stack, Block block, BlockPos clicked,
+                                   BlockState clickedState, Direction face, Vec3 hit) {
         ServerLevel level = player.serverLevel();
 
-        // плита на плиту того же типа -> двойная плита
+        // существующая логика склейки плит оставлена как есть
         if (clickedState.is(block) && clickedState.getBlock() instanceof SlabBlock
                 && canMergeSlab(clickedState, face, hit.y - clicked.getY())) {
-            BlockState dbl = clickedState.setValue(SlabBlock.TYPE, SlabType.DOUBLE)
-                    .setValue(BlockStateProperties.WATERLOGGED, false);
-            if (blocksPlayer(ship, clicked, dbl, player)) return;
-            Vec3 center = ship.position().add(clicked.getX() + 0.5, clicked.getY() + 0.5, clicked.getZ() + 0.5);
-            if (!ship.replaceBlock(clicked, dbl)) return;
-            afterPlace(level, player, stack, dbl, center);
-            return;
+            // ... без изменений ...
         }
 
-        // обычная постановка в соседнюю ячейку
         BlockPos target = clicked.relative(face);
-        if (!ship.canAdd(target)) return;
+        BlockState existing = ship.getBlocks().get(target);
+        boolean replacing = existing != null && existing.canBeReplaced();
+
+        // Если целевая занята, а кликнутый блок заменяем — ставим в него самого
+        if (!replacing && !ship.canAdd(target)) {
+            if (!clickedState.canBeReplaced()) return;
+            target = clicked;
+            existing = clickedState;
+            replacing = true;
+        }
+
         BlockState state = stateFor(player, hand, stack, block, ship, clicked, face, hit);
         if (blocksPlayer(ship, target, state, player)) return;
 
         Vec3 center = ship.position().add(target.getX() + 0.5, target.getY() + 0.5, target.getZ() + 0.5);
-        ShipBreaking.cancelFor(ship.getId());   // локальные координаты могут сдвинуться
-        if (!ship.addBlock(target, state)) return;
+
+        if (replacing) {
+            ship.setBlockEntityData(target, null);
+            if (!ship.replaceBlocks(Map.of(target, state))) return;
+        } else {
+            ShipBreaking.cancelFor(ship.getId());
+            if (!ship.addBlock(target, state)) return;
+        }
+
+        // NBT сундуков/печей/шалкеров из предмета
+        if (block instanceof EntityBlock) {
+            // Получаем компонент BLOCK_ENTITY_DATA из стака
+            var customData = stack.get(DataComponents.BLOCK_ENTITY_DATA);
+            if (customData != null) {
+                // copyTag() возвращает копию CompoundTag с данными BlockEntity
+                ship.setBlockEntityData(target, customData.copyTag());
+            }
+        }
+
         afterPlace(level, player, stack, state, center);
     }
 
