@@ -71,11 +71,111 @@ public class ShipEntity extends Entity implements IEntityWithComplexSpawn {
     /** Только сервер: заменить состояния существующих блоков */
     public boolean replaceBlocks(Map<BlockPos, BlockState> changes) {
         if (level().isClientSide) return false;
-        for (BlockPos p : changes.keySet()) if (!blocks.containsKey(p)) return false;
-        for (ShipPartEntity part : findParts()) part.discard();
-        blocks.putAll(changes);
-        spawnParts();   // коллизия берётся из новых состояний
-        PacketDistributor.sendToPlayersTrackingEntity(this, ShipSyncPayload.of(this));
+
+        for (BlockPos pos : changes.keySet()) {
+            if (!blocks.containsKey(pos)) return false;
+        }
+
+        for (ShipPartEntity part : findParts()) {
+            part.discard();
+        }
+
+        for (Map.Entry<BlockPos, BlockState> entry : changes.entrySet()) {
+            BlockPos pos = entry.getKey();
+            BlockState oldState = blocks.get(pos);
+            BlockState newState = entry.getValue();
+
+            if (oldState.getBlock() != newState.getBlock()) {
+                blockEntities.remove(pos);
+            }
+
+            blocks.put(pos, newState);
+        }
+
+        spawnParts();
+
+        PacketDistributor.sendToPlayersTrackingEntity(
+                this,
+                ShipSyncPayload.of(this)
+        );
+
+        return true;
+    }
+
+    private void shiftBlockEntities(int dx, int dy, int dz) {
+        if (blockEntities.isEmpty()) return;
+
+        Map<BlockPos, CompoundTag> shifted = new LinkedHashMap<>();
+
+        for (Map.Entry<BlockPos, CompoundTag> entry : blockEntities.entrySet()) {
+            shifted.put(
+                    entry.getKey().offset(dx, dy, dz),
+                    entry.getValue()
+            );
+        }
+
+        blockEntities.clear();
+        blockEntities.putAll(shifted);
+    }
+
+    public boolean applyInteractionChanges(
+            Map<BlockPos, BlockState> changes,
+            Set<BlockPos> removals
+    ) {
+        if (level().isClientSide) return false;
+
+        // Сначала проверяем всю операцию, чтобы не получить
+        // частично изменённую конструкцию.
+        for (BlockPos pos : changes.keySet()) {
+            if (!blocks.containsKey(pos)) return false;
+            if (removals.contains(pos)) return false;
+        }
+
+        for (BlockPos pos : removals) {
+            if (!blocks.containsKey(pos)) return false;
+        }
+
+        if (changes.isEmpty() && removals.isEmpty()) return false;
+
+        // Удаляем старые коллизионные части один раз.
+        for (ShipPartEntity part : findParts()) {
+            part.discard();
+        }
+
+        // Удаляем блоки и связанные BlockEntity.
+        for (BlockPos pos : removals) {
+            blocks.remove(pos);
+            blockEntities.remove(pos);
+        }
+
+        // Применяем новые состояния.
+        for (Map.Entry<BlockPos, BlockState> entry : changes.entrySet()) {
+            BlockPos pos = entry.getKey();
+            BlockState newState = entry.getValue();
+            BlockState oldState = blocks.get(pos);
+
+            // Если блок заменился на другой тип, старый NBT больше
+            // не должен принадлежать новой BlockEntity.
+            if (oldState.getBlock() != newState.getBlock()) {
+                blockEntities.remove(pos);
+            }
+
+            blocks.put(pos, newState);
+        }
+
+        if (blocks.isEmpty()) {
+            discard();
+            return true;
+        }
+
+        // Перестраиваем коллизии и отправляем одну синхронизацию.
+        spawnParts();
+
+        PacketDistributor.sendToPlayersTrackingEntity(
+                this,
+                ShipSyncPayload.of(this)
+        );
+
         return true;
     }
 
@@ -86,6 +186,7 @@ public class ShipEntity extends Entity implements IEntityWithComplexSpawn {
     public boolean removeBlock(BlockPos local) {
         if (level().isClientSide || blocks.remove(local) == null) return false;
 
+        blockEntities.remove(local);
         for (ShipPartEntity p : findParts()) p.discard();   // по старым размерам
         if (blocks.isEmpty()) { discard(); return true; }
 
@@ -103,6 +204,9 @@ public class ShipEntity extends Entity implements IEntityWithComplexSpawn {
             }
             blocks.clear();
             blocks.putAll(shifted);
+
+            shiftBlockEntities(-minX, -minY, -minZ);
+
             setPos(getX() + minX, getY() + minY, getZ() + minZ);
         }
         sizeX = maxX - minX + 1;
@@ -248,6 +352,9 @@ public class ShipEntity extends Entity implements IEntityWithComplexSpawn {
             }
             blocks.clear();
             blocks.putAll(shifted);
+
+            shiftBlockEntities(-minX, -minY, -minZ);
+
             local = local.offset(-minX, -minY, -minZ);
             setPos(getX() + minX, getY() + minY, getZ() + minZ);
         }

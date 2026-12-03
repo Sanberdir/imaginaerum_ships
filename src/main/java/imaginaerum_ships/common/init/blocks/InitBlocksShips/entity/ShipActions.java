@@ -60,31 +60,69 @@ public final class ShipActions {
             player.causeFoodExhaustion(0.005F);
         }
     }
-    public static void place(ServerPlayer player, PlaceOnShipPayload p) {   // вызывается из ShipNetwork
-        ServerLevel level = player.serverLevel();
-        if (!(level.getEntity(p.shipId()) instanceof ShipEntity ship)) return;
-        if (!ship.getShipBox().inflate(8).contains(player.getEyePosition())) return;
 
-        BlockState clickedState = ship.getBlocks().get(p.clicked());
+    public static void place(ServerPlayer player, PlaceOnShipPayload p) {
+        ServerLevel level = player.serverLevel();
+
+        if (!(level.getEntity(p.shipId()) instanceof ShipEntity ship)) return;
+
+        // Повторно определяем попадание на сервере.
+        ShipRaycast.ShipHit serverHit = ShipRaycast.cast(level, player);
+
+        if (serverHit == null) return;
+        if (serverHit.ship() != ship) return;
+        if (!serverHit.pos().equals(p.clicked())) return;
+
+        BlockState clickedState = ship.getBlocks().get(serverHit.pos());
         if (clickedState == null) return;
 
-        InteractionHand hand = p.offhand() ? InteractionHand.OFF_HAND : InteractionHand.MAIN_HAND;
-        ItemStack stack = player.getItemInHand(hand);
-        Vec3 hit = clampHit(p.hit(), p.clicked());
-        ShipInteractions.Ctx ctx = new ShipInteractions.Ctx(player, ship, p.clicked(), clickedState, hand, stack, p.face(), hit);
+        InteractionHand hand = p.offhand()
+                ? InteractionHand.OFF_HAND
+                : InteractionHand.MAIN_HAND;
 
-        // как в ваниле: приседание с предметом в руке пропускает использование блока
+        ItemStack stack = player.getItemInHand(hand);
+
+        // Используем только координаты, полученные сервером.
+        Vec3 hit = clampHit(
+                serverHit.location().subtract(ship.position()),
+                serverHit.pos()
+        );
+
+        Direction face = serverHit.face();
+
+        ShipInteractions.Ctx ctx = new ShipInteractions.Ctx(
+                player,
+                ship,
+                serverHit.pos(),
+                clickedState,
+                hand,
+                stack,
+                face,
+                hit
+        );
+
         boolean skipBlockUse = player.isSecondaryUseActive()
-                && (!player.getMainHandItem().isEmpty() || !player.getOffhandItem().isEmpty());
+                && (!player.getMainHandItem().isEmpty()
+                || !player.getOffhandItem().isEmpty());
 
         if (!skipBlockUse && tryHandlers(ShipInteractions.BLOCK_USE, ctx)) return;
         if (!stack.isEmpty() && tryHandlers(ShipInteractions.ITEM_USE, ctx)) return;
 
-        if (stack.getItem() instanceof BlockItem item) {           // ← убрали !(instanceof EntityBlock)
-            placeBlock(player, ship, hand, stack, item.getBlock(),
-                    p.clicked(), clickedState, p.face(), hit);
+        if (stack.getItem() instanceof BlockItem item) {
+            placeBlock(
+                    player,
+                    ship,
+                    hand,
+                    stack,
+                    item.getBlock(),
+                    serverHit.pos(),
+                    clickedState,
+                    face,
+                    hit
+            );
         }
     }
+
 
     private static boolean tryHandlers(List<ShipInteractions.Handler> list, ShipInteractions.Ctx ctx) {
         for (ShipInteractions.Handler h : list) {
@@ -94,26 +132,49 @@ public final class ShipActions {
         return false;
     }
 
+
     private static boolean apply(ShipInteractions.Ctx ctx, ShipInteractions.Result r) {
         ServerPlayer player = ctx.player();
         ServerLevel level = player.serverLevel();
 
-        for (BlockPos p : r.removals()) {
-            if (!ctx.ship().removeBlockInPlace(p)) return false;
+        if (!ctx.ship().applyInteractionChanges(r.changes(), r.removals())) {
+            return false;
         }
-        if (!r.changes().isEmpty() && !ctx.ship().replaceBlocks(r.changes())) return false;
 
         Vec3 c = Vec3.atCenterOf(ctx.worldPos());
-        level.playSound(null, c.x, c.y, c.z, r.sound(), SoundSource.BLOCKS, 1.0F,
-                0.9F + level.random.nextFloat() * 0.2F);
-        if (r.levelEvent() > 0) level.levelEvent(null, r.levelEvent(), ctx.worldPos(), 0);
+
+        if (r.sound() != null) {
+            level.playSound(
+                    null,
+                    c.x, c.y, c.z,
+                    r.sound(),
+                    SoundSource.BLOCKS,
+                    1.0F,
+                    0.9F + level.random.nextFloat() * 0.2F
+            );
+        }
+
+        if (r.levelEvent() > 0) {
+            level.levelEvent(null, r.levelEvent(), ctx.worldPos(), 0);
+        }
 
         if (!player.isCreative()) {
-            if (r.damageTool()) ctx.stack().hurtAndBreak(1, player, LivingEntity.getSlotForHand(ctx.hand()));
-            if (r.consumeItem()) ctx.stack().shrink(1);
+            if (r.damageTool()) {
+                ctx.stack().hurtAndBreak(
+                        1,
+                        player,
+                        LivingEntity.getSlotForHand(ctx.hand())
+                );
+            }
+
+            if (r.consumeItem()) {
+                ctx.stack().shrink(1);
+            }
         }
+
         return true;
     }
+
 
     private static void placeBlock(ServerPlayer player, ShipEntity ship, InteractionHand hand,
                                    ItemStack stack, Block block, BlockPos clicked,
