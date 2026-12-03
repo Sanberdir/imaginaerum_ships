@@ -13,7 +13,7 @@ public class InitBlockEntitiesShips {
             DeferredRegister.create(Registries.BLOCK_ENTITY_TYPE, ImaginaerumShips.MOD_ID);
 
     public static final Supplier<BlockEntityType<ShipyardBlockEntity>> SHIPYARD =
-            BLOCK_ENTITIES.register("shipyard", () ->
+            BLOCK_ENTITIES.register("shipyard ", () ->
                     BlockEntityType.Builder.of(ShipyardBlockEntity::new,
                             InitBlocksShips.SHIPYARD.get()).build(null));
 }
