@@ -2,5 +2,11 @@
   "creativetab.ships.tabs": "Imaginaerum Корабли",
   "block.imaginaerum_ships.shipyard": "Верфь",
   "gui.imaginaerum_ships.shipyard.title": "Верфь",
-  "gui.imaginaerum_ships.shipyard.install": "Установить"
+  "gui.imaginaerum_ships.shipyard.activate": "Активировать",
+  "message.imaginaerum_ships.shipyard.success": "Корабль собран!",
+  "message.imaginaerum_ships.shipyard.not_shipyard": "Это не верфь",
+  "message.imaginaerum_ships.shipyard.not_loaded": "Область верфи загружена не полностью",
+  "message.imaginaerum_ships.shipyard.no_blocks": "В области верфи нет блоков",
+  "message.imaginaerum_ships.shipyard.too_many_blocks": "Слишком много блоков (лимит: 16384)",
+  "message.imaginaerum_ships.shipyard.failed": "Не удалось собрать корабль, см. лог"
 }

@@ -1,6 +1,6 @@
 package imaginaerum_ships.common.init.blocks.InitBlocksShips.screens;
 
-import imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.InstallShipPayload;
+import imaginaerum_ships.network.AssembleShipyardPayload;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
@@ -19,18 +19,23 @@ public class ShipyardScreen extends Screen {
         super(Component.translatable("gui.imaginaerum_ships.shipyard.title"));
         this.pos = pos;
     }
+
     @Override
     protected void init() {
         left = (width - W) / 2;
         top = (height - H) / 2;
 
+        // Правая область: x от left+LEFT_W до left+W-8 (88 px)
+        int bx = left + LEFT_W + 4;
+        int bw = W - LEFT_W - 12; // 84 px
         addRenderableWidget(Button.builder(
-                        Component.translatable("gui.imaginaerum_ships.shipyard.install"),
-                        b -> {
-                            PacketDistributor.sendToServer(new InstallShipPayload(pos));
+                        Component.translatable("gui.imaginaerum_ships.shipyard.activate"),
+                        btn -> {
+                            PacketDistributor.sendToServer(new AssembleShipyardPayload(pos));
                             onClose();
                         })
-                .bounds(left + 8, top + H - 28, LEFT_W - 16, 20).build());
+                .bounds(bx, top + 20, bw, 20)
+                .build());
     }
 
     @Override
@@ -39,7 +44,6 @@ public class ShipyardScreen extends Screen {
         panel(g, left, top, W, H, false);                        // общая панель
         panel(g, left + 8, top + 20, LEFT_W - 16, H - 54, true); // рамка 5/8
         g.drawString(font, title, left + 8, top + 7, 0x404040, false);
-        // правая область (left + LEFT_W .. left + W - 8) свободна под будущий функционал
     }
 
     private static void panel(GuiGraphics g, int x, int y, int w, int h, boolean inset) {

@@ -2,5 +2,11 @@
     "creativetab.ships.tabs": "Imaginaerum Ships",
     "block.imaginaerum_ships.shipyard": "Shipyard",
     "gui.imaginaerum_ships.shipyard.title": "Shipyard",
-    "gui.imaginaerum_ships.shipyard.install": "Install"
+    "gui.imaginaerum_ships.shipyard.activate": "Activate",
+    "message.imaginaerum_ships.shipyard.success": "Ship assembled!",
+    "message.imaginaerum_ships.shipyard.not_shipyard": "This is not a shipyard",
+    "message.imaginaerum_ships.shipyard.not_loaded": "The shipyard area is not fully loaded",
+    "message.imaginaerum_ships.shipyard.no_blocks": "No blocks in the shipyard area",
+    "message.imaginaerum_ships.shipyard.too_many_blocks": "Too many blocks (limit: 16384)",
+    "message.imaginaerum_ships.shipyard.failed": "Assembly failed, see the log"
 }
