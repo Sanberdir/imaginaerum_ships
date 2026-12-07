@@ -76,9 +76,6 @@ public final class ShipyardAssembler {
         }
 
         if (blocks.isEmpty() || anchor == null) return Result.NO_BLOCKS;
-
-        // 3. Сборка в sub-level
-        // 3. Сборка в sub-level
         try {
             BoundingBox3i bounds = BoundingBox3i.from(blocks);
 
@@ -92,8 +89,9 @@ public final class ShipyardAssembler {
                     );
 
             CompoundTag shipData = new CompoundTag();
-            shipData.putBoolean(ShipFloatController.SHIP_MARKER, true);
-
+            shipData.putBoolean("imaginaerum_ships_ship", true);
+            shipData.putBoolean("floating_ship", true);
+            shipData.putDouble("draft", 0.25);
             subLevel.setUserDataTag(shipData);
 
             LOGGER.info(
