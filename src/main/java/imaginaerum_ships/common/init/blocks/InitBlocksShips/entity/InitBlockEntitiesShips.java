@@ -16,4 +16,5 @@ public class InitBlockEntitiesShips {
             BLOCK_ENTITIES.register("shipyard", () ->
                     BlockEntityType.Builder.of(ShipyardBlockEntity::new,
                             InitBlocksShips.SHIPYARD.get()).build(null));
+
 }

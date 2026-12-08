@@ -2,6 +2,7 @@ package imaginaerum_ships;
 
 import imaginaerum_ships.common.init.blocks.InitBlocksShips.InitBlocksShips;
 import imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.InitBlockEntitiesShips;
+import imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.InitEntitiesShips;
 import imaginaerum_ships.common.init.item.InitItemsShips;
 import imaginaerum_ships.common.init.tab_menu.TabShips;
 import net.neoforged.api.distmarker.Dist;
@@ -26,10 +27,12 @@ public class ImaginaerumShips {
         // Register the commonSetup method for modloading
         modEventBus.addListener(this::commonSetup);
         InitBlocksShips.BLOCKS.register(modEventBus);
+        InitEntitiesShips.ENTITY_TYPES.register(modEventBus);
         InitItemsShips.ITEMS.register(modEventBus);
         TabShips.CREATIVE_MODE_TAB.register(modEventBus);
         InitBlockEntitiesShips.BLOCK_ENTITIES.register(modEventBus);
         NeoForge.EVENT_BUS.register(this);
+
         modContainer.registerConfig(ModConfig.Type.COMMON, Config.SPEC);
     }
 
@@ -51,5 +54,6 @@ public class ImaginaerumShips {
         public static void onClientSetup(FMLClientSetupEvent event) {
 
         }
+
     }
 }

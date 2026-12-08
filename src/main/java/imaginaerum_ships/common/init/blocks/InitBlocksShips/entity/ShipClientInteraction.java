@@ -1,0 +1,133 @@
+package imaginaerum_ships.common.init.blocks.InitBlocksShips.entity;
+
+import imaginaerum_ships.ImaginaerumShips;
+
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.item.BlockItem;
+import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.client.event.InputEvent;
+import net.neoforged.neoforge.network.PacketDistributor;
+
+@EventBusSubscriber(modid = ImaginaerumShips.MOD_ID, value = Dist.CLIENT)
+public final class ShipClientInteraction {
+
+    /** Блок корабля, на который сейчас смотрит игрок (null — не смотрит). */
+    public static ShipPicker.Hit target;
+
+    private static int breakShip = -1;
+    private static BlockPos breakPos;
+    private static float progress;
+    private static int delay;
+
+    private ShipClientInteraction() {}
+
+    @SubscribeEvent
+    public static void onTickPre(ClientTickEvent.Pre event) {
+        if (delay > 0) delay--;
+        target = null;
+
+        Minecraft mc = Minecraft.getInstance();
+        LocalPlayer player = mc.player;
+        if (player == null || mc.level == null || mc.gameMode == null
+                || mc.screen != null || player.isSpectator()) {
+            resetBreak();
+            return;
+        }
+
+        ShipPicker.Hit hit = ShipPicker.pick(player, player.blockInteractionRange());
+        if (hit == null) {
+            resetBreak();
+            return;
+        }
+
+        // Ванильная цель ближе корабля — корабль не трогаем
+        HitResult vanilla = mc.hitResult;
+        if (vanilla != null && vanilla.getType() != HitResult.Type.MISS
+                && vanilla.getLocation().distanceToSqr(player.getEyePosition()) < hit.distSq()) {
+            resetBreak();
+            return;
+        }
+
+        target = hit;
+
+        // Прячем ванильную цель, чтобы ваниль не ломала и не ставила блоки за кораблём
+        mc.hitResult = BlockHitResult.miss(hit.worldHit(), Direction.UP, BlockPos.containing(hit.worldHit()));
+
+        tickBreaking(mc, player, hit);
+    }
+
+    private static void tickBreaking(Minecraft mc, LocalPlayer player, ShipPicker.Hit hit) {
+        if (!mc.options.keyAttack.isDown()) {
+            resetBreak();
+            return;
+        }
+        if (delay > 0) return;
+
+        GameType mode = mc.gameMode.getPlayerMode();
+        if (mode == GameType.ADVENTURE) return;
+
+        BlockState state = hit.ship().getShipBlockState(hit.pos());
+        if (!player.getMainHandItem().getItem().canAttackBlock(state, mc.level, hit.pos(), player)) return;
+
+        if (mode.isCreative()) {
+            sendBreak(hit);
+            delay = 5;
+            return;
+        }
+
+        if (hit.ship().getId() != breakShip || !hit.pos().equals(breakPos)) {
+            breakShip = hit.ship().getId();
+            breakPos = hit.pos();
+            progress = 0.0F;
+        }
+
+        float speed = state.getDestroyProgress(player, new ShipBlockGetter(hit.ship()), hit.pos());
+        if (speed <= 0.0F) return;
+
+        player.swing(InteractionHand.MAIN_HAND);
+        progress += speed;
+
+        if (progress >= 1.0F) {
+            sendBreak(hit);
+            resetBreak();
+            delay = 5;
+        }
+    }
+
+    @SubscribeEvent
+    public static void onInteraction(InputEvent.InteractionKeyMappingTriggered event) {
+        if (!event.isUseItem() || target == null) return;
+
+        LocalPlayer player = Minecraft.getInstance().player;
+        if (player == null) return;
+        if (!(player.getItemInHand(event.getHand()).getItem() instanceof BlockItem)) return;
+
+        ShipPicker.Hit hit = target;
+        PacketDistributor.sendToServer(new ShipPlacePayload(
+                hit.ship().getId(), hit.pos(), hit.face(), hit.localHit(), event.getHand()));
+
+        event.setSwingHand(true);
+        event.setCanceled(true);
+    }
+
+    private static void sendBreak(ShipPicker.Hit hit) {
+        PacketDistributor.sendToServer(new ShipBreakPayload(hit.ship().getId(), hit.pos()));
+    }
+
+    private static void resetBreak() {
+        breakShip = -1;
+        breakPos = null;
+        progress = 0.0F;
+    }
+}
