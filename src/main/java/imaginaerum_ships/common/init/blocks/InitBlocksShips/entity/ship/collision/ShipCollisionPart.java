@@ -1,5 +1,6 @@
-package imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.ship;
+package imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.ship.collision;
 
+import imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.ship.ShipEntity;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializers;

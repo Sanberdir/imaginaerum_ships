@@ -2,7 +2,7 @@ package imaginaerum_ships.common.init.blocks.InitBlocksShips.entity;
 
 import imaginaerum_ships.ImaginaerumShips;
 
-import imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.ship.ShipCollisionPart;
+import imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.ship.collision.ShipCollisionPart;
 import imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.ship.ShipEntity;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.world.entity.EntityType;
