@@ -4,7 +4,8 @@
   "package": "imaginaerum_ships.mixin",
   "compatibilityLevel": "JAVA_21",
   "mixins": [
-
+    "ShipEntityMovementMixin",
+    "ShipPlayerEdgeMixin"
   ],
   "client": [
   ],

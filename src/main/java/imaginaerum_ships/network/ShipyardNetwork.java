@@ -3,9 +3,7 @@ package imaginaerum_ships.network;
 import imaginaerum_ships.ImaginaerumShips;
 import imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.*;
 
-import imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.ship.ShipBlockUpdatePayload;
-import imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.ship.ShipEntity;
-import imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.ship.ShipInteractionHandler;
+import imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.ship.*;
 import imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.ship.breaking.ShipBreakPayload;
 import imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.ship.breaking.ShipBreaking;
 import imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.ship.breaking.ShipMiningProgressPayload;
@@ -54,6 +52,17 @@ public final class ShipyardNetwork {
                     context.enqueueWork(() -> {
                         if (context.player() instanceof ServerPlayer player) {
                             ShipBreaking.handle(player, payload);
+                        }
+                    });
+                }
+        );
+        registrar.playToServer(
+                StripShipBlockPayload.TYPE,
+                StripShipBlockPayload.STREAM_CODEC,
+                (payload, context) -> {
+                    context.enqueueWork(() -> {
+                        if (context.player() instanceof ServerPlayer player) {
+                            ShipStripping.handle(player, payload);
                         }
                     });
                 }

@@ -78,26 +78,7 @@ public final class ShipPicker {
                             player
                     )
             );
-            System.out.println(
-                    "[SHIP PICK RESULT] " +
-                            "ship=" + ship.getId() +
-                            " block=" + result.getBlockPos() +
-                            " localHit=" + result.getLocation()
-            );
-            System.out.println(
-                    "[SHIP PICK TRACE] " +
-                            "ship=" + ship.getId() +
-                            " playerPos=" + player.position() +
-                            " eye=" + eye +
-                            " view=" + player.getViewVector(1.0F) +
-                            " playerYaw=" + player.getYRot() +
-                            " playerPitch=" + player.getXRot() +
-                            " shipPos=" + ship.position() +
-                            " shipYaw=" + ship.getShipYaw() +
-                            " pivot=" + ship.getPivot() +
-                            " localEye=" + localEye +
-                            " localEnd=" + localEnd
-            );
+
             if (result.getType() != HitResult.Type.BLOCK) {
                 continue;
             }

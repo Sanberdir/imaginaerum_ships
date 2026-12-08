@@ -98,7 +98,7 @@ public final class ShipInteractionHandler {
         }
     }
 
-    private static void broadcast(ShipEntity ship, BlockPos pos, BlockState state) {
+    public static void broadcast(ShipEntity ship, BlockPos pos, BlockState state) {
         PacketDistributor.sendToPlayersTrackingEntity(ship,
                 new ShipBlockUpdatePayload(ship.getId(), pos, state));
     }
