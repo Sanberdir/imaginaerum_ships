@@ -1,10 +1,11 @@
-package imaginaerum_ships.common.init.blocks.InitBlocksShips.entity;
+package imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.ship.render;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.math.Axis;
-import imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.ShipEntity;
 
+import imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.ship.ShipEntity;
+import imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.ship.breaking.ShipMiningRender;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.MultiBufferSource;
@@ -27,6 +28,7 @@ public class ShipRenderer extends EntityRenderer<ShipEntity> {
         this.blockRenderer = context.getBlockRenderDispatcher();
     }
 
+
     @Override
     public void render(ShipEntity ship, float entityYaw, float partialTick,
                        PoseStack pose, MultiBufferSource buffers, int light) {
@@ -38,11 +40,29 @@ public class ShipRenderer extends EntityRenderer<ShipEntity> {
 
         for (ShipEntity.ShipBlock block : ship.getBlocks()) {
             if (block.state().isAir()) continue;
+
             pose.pushPose();
+
             BlockPos p = block.pos();
             pose.translate(p.getX(), p.getY(), p.getZ());
+
+            // Обычный рендер блока
             blockRenderer.renderSingleBlock(
-                    block.state(), pose, buffers, light, OverlayTexture.NO_OVERLAY);
+                    block.state(),
+                    pose,
+                    buffers,
+                    light,
+                    OverlayTexture.NO_OVERLAY
+            );
+
+            // Рендер трещин разрушения
+            ShipMiningRender.renderCrack(
+                    ship,
+                    p,
+                    pose,
+                    buffers
+            );
+
             pose.popPose();
         }
 
@@ -52,21 +72,31 @@ public class ShipRenderer extends EntityRenderer<ShipEntity> {
         if (Minecraft.getInstance().getEntityRenderDispatcher().shouldRenderHitBoxes()) {
             VertexConsumer lines = buffers.getBuffer(RenderType.lines());
 
-            // 1. Статичный AABB: не вращается, описывает корабль целиком
+            // Статичный AABB
             AABB staticBox = ship.getWorldShipBounds()
                     .move(-ship.getX(), -ship.getY(), -ship.getZ());
-            LevelRenderer.renderLineBox(pose, lines, staticBox, 1.0F, 1.0F, 1.0F, 1.0F);
 
-            // 2. Вращающийся бокс: поворачивается вместе с кораблём
+            LevelRenderer.renderLineBox(
+                    pose, lines, staticBox,
+                    1.0F, 1.0F, 1.0F, 1.0F
+            );
+
+            // Вращающийся бокс
             pose.pushPose();
             pose.mulPose(Axis.YP.rotationDegrees(-shipYaw));
             pose.translate(-ship.getPivot().x, -ship.getPivot().y, -ship.getPivot().z);
-            LevelRenderer.renderLineBox(pose, lines, ship.getLocalShipBounds(), 1.0F, 1.0F, 0.0F, 1.0F);
+
+            LevelRenderer.renderLineBox(
+                    pose, lines, ship.getLocalShipBounds(),
+                    1.0F, 1.0F, 0.0F, 1.0F
+            );
+
             pose.popPose();
         }
 
         super.render(ship, entityYaw, partialTick, pose, buffers, light);
     }
+
 
     @Override
     public ResourceLocation getTextureLocation(ShipEntity entity) {

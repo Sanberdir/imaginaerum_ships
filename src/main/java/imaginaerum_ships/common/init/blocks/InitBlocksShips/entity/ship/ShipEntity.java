@@ -1,5 +1,6 @@
-package imaginaerum_ships.common.init.blocks.InitBlocksShips.entity;
+package imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.ship;
 
+import imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.shipyard.ShipyardStructure;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
@@ -10,6 +11,7 @@ import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.resources.RegistryOps;
 import net.minecraft.tags.FluidTags;
+import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityDimensions;
 import net.minecraft.world.entity.EntityType;
@@ -50,9 +52,11 @@ public class ShipEntity extends Entity implements IEntityWithComplexSpawn {
 
     // Поворот корабля (градусы, как у ванильного yaw: положительный — по часовой сверху)
     private float yaw, yawO;
-    private boolean yawDirty;
     private float turnSpeed;                    // градусов за тик, только сервер
-
+    private double lerpX, lerpY, lerpZ;
+    private int lerpSteps;
+    private float yawTarget;
+    private int yawSteps;
     public ShipEntity(EntityType<?> entityType, Level level) {
         super(entityType, level);
     }
@@ -68,15 +72,24 @@ public class ShipEntity extends Entity implements IEntityWithComplexSpawn {
         yaw = value;
         entityData.set(YAW, value);
     }
-
+    @Override
+    public void lerpTo(double x, double y, double z, float yRot, float xRot, int steps) {
+        lerpX = x;
+        lerpY = y;
+        lerpZ = z;
+        lerpSteps = 3;
+    }
     @Override
     public void onSyncedDataUpdated(EntityDataAccessor<?> key) {
         super.onSyncedDataUpdated(key);
         if (YAW.equals(key) && level().isClientSide) {
-            float v = entityData.get(YAW);
-            yawO = tickCount == 0 ? v : yaw;
-            yaw = v;
-            yawDirty = true;
+            yawTarget = entityData.get(YAW);
+            if (tickCount == 0) {
+                yaw = yawO = yawTarget;
+                yawSteps = 0;
+            } else {
+                yawSteps = 3;
+            }
         }
     }
 
@@ -201,10 +214,30 @@ public class ShipEntity extends Entity implements IEntityWithComplexSpawn {
     }
 
     /** Ставит блок в локальных координатах (AIR = убрать). Вызывается на обеих сторонах. */
+    /**
+     * Ставит или удаляет блок в локальных координатах.
+     * Pivot сохраняется, чтобы структура корабля не перемещалась.
+     */
     public void setShipBlock(BlockPos pos, BlockState state) {
-        if (state.isAir()) blocks.remove(pos);
-        else blocks.put(pos.immutable(), new ShipBlock(pos, state, null));
+
+        Vec3 oldPivot = pivot;
+
+        if (state.isAir()) {
+            blocks.remove(pos);
+        } else {
+            blocks.put(
+                    pos.immutable(),
+                    new ShipBlock(pos, state, null)
+            );
+        }
+
         recalculateBounds();
+
+        if (!blocks.isEmpty()) {
+            pivot = oldPivot;
+        }
+
+        refreshDimensions();
     }
     // ---------------------------------------------------------------- коллизия
 
@@ -284,9 +317,19 @@ public class ShipEntity extends Entity implements IEntityWithComplexSpawn {
         super.tick();
 
         if (level().isClientSide) {
-            // yawO должен отличаться от yaw только в тик, когда пришло обновление
-            if (yawDirty) yawDirty = false;
-            else yawO = yaw;
+            if (lerpSteps > 0) {
+                double f = 1.0 / lerpSteps;
+                setPos(getX() + (lerpX - getX()) * f,
+                        getY() + (lerpY - getY()) * f,
+                        getZ() + (lerpZ - getZ()) * f);
+                lerpSteps--;
+            }
+
+            yawO = yaw;
+            if (yawSteps > 0) {
+                yaw += Mth.wrapDegrees(yawTarget - yaw) / yawSteps;
+                yawSteps--;
+            }
             return;
         }
 

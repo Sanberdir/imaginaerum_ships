@@ -3,6 +3,16 @@ package imaginaerum_ships.network;
 import imaginaerum_ships.ImaginaerumShips;
 import imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.*;
 
+import imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.ship.ShipBlockUpdatePayload;
+import imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.ship.ShipEntity;
+import imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.ship.ShipInteractionHandler;
+import imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.ship.breaking.ShipBreakPayload;
+import imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.ship.breaking.ShipBreaking;
+import imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.ship.breaking.ShipMiningProgressPayload;
+import imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.ship.breaking.ShipMiningVisuals;
+import imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.ship.place.ShipPlacePayload;
+import imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.shipyard.ShipyardAssembler;
+import imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.shipyard.ShipyardBlockEntity;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -36,10 +46,34 @@ public final class ShipyardNetwork {
                 AssembleShipyardPayload.STREAM_CODEC,
                 ShipyardNetwork::handleAssemble
         );
-        registrar.playToServer(ShipBreakPayload.TYPE, ShipBreakPayload.STREAM_CODEC,
-                ShipInteractionHandler::handleBreak);
+
+        registrar.playToServer(
+                ShipBreakPayload.TYPE,
+                ShipBreakPayload.STREAM_CODEC,
+                (payload, context) -> {
+                    context.enqueueWork(() -> {
+                        if (context.player() instanceof ServerPlayer player) {
+                            ShipBreaking.handle(player, payload);
+                        }
+                    });
+                }
+        );
         registrar.playToServer(ShipPlacePayload.TYPE, ShipPlacePayload.STREAM_CODEC,
                 ShipInteractionHandler::handlePlace);
+
+        registrar.playToClient(
+                ShipMiningProgressPayload.TYPE,
+                ShipMiningProgressPayload.STREAM_CODEC,
+                (payload, context) -> {
+                    context.enqueueWork(() ->
+                            ShipMiningVisuals.setStage(
+                                    payload.shipId(),
+                                    payload.pos(),
+                                    payload.stage()
+                            )
+                    );
+                }
+        );
         registrar.playToClient(ShipBlockUpdatePayload.TYPE, ShipBlockUpdatePayload.STREAM_CODEC,
                 ShipInteractionHandler::handleUpdate);
     }

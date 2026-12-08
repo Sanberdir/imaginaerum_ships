@@ -2,6 +2,7 @@ package imaginaerum_ships.common.init.blocks.InitBlocksShips.entity;
 
 import imaginaerum_ships.ImaginaerumShips;
 import imaginaerum_ships.common.init.blocks.InitBlocksShips.InitBlocksShips;
+import imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.shipyard.ShipyardBlockEntity;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.neoforged.neoforge.registries.DeferredRegister;

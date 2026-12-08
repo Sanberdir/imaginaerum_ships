@@ -1,6 +1,5 @@
 package imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.ship;
 
-import imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.ShipEntity;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializers;

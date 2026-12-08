@@ -1,6 +1,6 @@
-package imaginaerum_ships.common.init.blocks.InitBlocksShips.entity;
+package imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.ship.place;
 
-import imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.ShipEntity;
+import imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.ship.ShipEntity;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.InteractionHand;

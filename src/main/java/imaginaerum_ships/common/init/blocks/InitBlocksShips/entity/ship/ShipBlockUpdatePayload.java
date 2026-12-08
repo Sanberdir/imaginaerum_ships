@@ -1,4 +1,4 @@
-package imaginaerum_ships.common.init.blocks.InitBlocksShips.entity;
+package imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.ship;
 
 import imaginaerum_ships.ImaginaerumShips;
 import io.netty.buffer.ByteBuf;

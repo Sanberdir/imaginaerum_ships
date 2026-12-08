@@ -1,7 +1,7 @@
 package imaginaerum_ships.common.init.blocks.InitBlocksShips.custom;
 
 import com.mojang.serialization.MapCodec;
-import imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.ShipyardBlockEntity;
+import imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.shipyard.ShipyardBlockEntity;
 import imaginaerum_ships.common.init.blocks.InitBlocksShips.screens.ClientScreens;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -13,7 +13,6 @@ import net.minecraft.world.level.block.*;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.StateDefinition;
-import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 public class ShipyardBlock extends HorizontalDirectionalBlock implements EntityBlock {
     public static final MapCodec<ShipyardBlock> CODEC = simpleCodec(ShipyardBlock::new);

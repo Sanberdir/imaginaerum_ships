@@ -1,5 +1,6 @@
-package imaginaerum_ships.common.init.blocks.InitBlocksShips.entity;
+package imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.shipyard;
 
+import imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.InitBlockEntitiesShips;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;

@@ -1,9 +1,9 @@
-package imaginaerum_ships.common.init.blocks.InitBlocksShips.entity;
+package imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.shipyard;
 
 import imaginaerum_ships.common.init.blocks.InitBlocksShips.area_ships.ShipyardArea;
+import imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.ship.ShipEntity;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
-import net.minecraft.core.HolderLookup;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.level.block.Block;

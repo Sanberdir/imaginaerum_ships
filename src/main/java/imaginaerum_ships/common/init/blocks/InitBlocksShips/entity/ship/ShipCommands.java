@@ -2,7 +2,6 @@ package imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.ship;
 
 import com.mojang.brigadier.arguments.FloatArgumentType;
 import imaginaerum_ships.ImaginaerumShips;
-import imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.ShipEntity;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;

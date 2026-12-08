@@ -1,4 +1,4 @@
-package imaginaerum_ships.common.init.blocks.InitBlocksShips.entity;
+package imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.ship.place;
 
 import imaginaerum_ships.ImaginaerumShips;
 import net.minecraft.core.BlockPos;

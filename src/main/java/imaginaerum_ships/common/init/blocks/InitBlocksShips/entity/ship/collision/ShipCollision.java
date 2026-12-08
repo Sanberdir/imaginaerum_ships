@@ -1,6 +1,6 @@
-package imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.ship;
+package imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.ship.collision;
 
-import imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.ShipEntity;
+import imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.ship.ShipEntity;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.level.Level;
@@ -34,14 +34,18 @@ public final class ShipCollision {
 
     public static void process(Entity e) {
         Level level = e.level();
+        boolean doCarry = level.isClientSide;
         Map<Integer, State> states = level.isClientSide ? CLIENT : SERVER;
         State st = states.get(e.getId());
 
         // 1. Перенос вместе с кораблём: куда сдвинулась точка, на которой стояли
-        if (st != null && st.grounded
-                && level.getEntity(st.shipId) instanceof ShipEntity carrier && !carrier.isRemoved()) {
+        if (doCarry && st != null && st.grounded
+                && level.getEntity(st.shipId) instanceof ShipEntity carrier
+                && !carrier.isRemoved()) {
             Vec3 now = carrier.localToWorld(st.local);
-            e.setPos(e.getX() + now.x - e.xo, e.getY() + now.y - e.yo, e.getZ() + now.z - e.zo);
+            e.setPos(e.getX() + now.x - e.xo,
+                    e.getY() + now.y - e.yo,
+                    e.getZ() + now.z - e.zo);
 
             float dYaw = carrier.getShipYaw() - st.yaw;
             e.setYRot(e.getYRot() + dYaw);

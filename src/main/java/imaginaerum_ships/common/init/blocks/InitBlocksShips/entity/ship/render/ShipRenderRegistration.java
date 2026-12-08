@@ -1,7 +1,8 @@
-package imaginaerum_ships.common.init.blocks.InitBlocksShips.entity;
+package imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.ship.render;
 
 import imaginaerum_ships.ImaginaerumShips;
 
+import imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.InitEntitiesShips;
 import net.minecraft.client.renderer.entity.NoopRenderer;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;

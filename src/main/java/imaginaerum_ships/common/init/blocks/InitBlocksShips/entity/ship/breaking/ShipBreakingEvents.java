@@ -1,0 +1,22 @@
+package imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.ship.breaking;
+
+import imaginaerum_ships.ImaginaerumShips;
+
+import net.minecraft.server.level.ServerPlayer;
+
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.event.tick.PlayerTickEvent;
+
+@EventBusSubscriber(modid = ImaginaerumShips.MOD_ID)
+public final class ShipBreakingEvents {
+
+    private ShipBreakingEvents() {}
+
+    @SubscribeEvent
+    public static void onPlayerTick(PlayerTickEvent.Post event) {
+        if (event.getEntity() instanceof ServerPlayer player) {
+            ShipBreaking.tick(player);
+        }
+    }
+}

@@ -1,6 +1,7 @@
-package imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.ship;
+package imaginaerum_ships.client;
 
 import imaginaerum_ships.ImaginaerumShips;
+import imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.ship.collision.ShipCollision;
 import net.minecraft.client.player.LocalPlayer;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;

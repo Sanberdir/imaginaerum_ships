@@ -4,7 +4,7 @@ import com.mojang.blaze3d.vertex.VertexConsumer;
 import imaginaerum_ships.ImaginaerumShips;
 import imaginaerum_ships.common.init.blocks.InitBlocksShips.InitBlocksShips;
 import imaginaerum_ships.common.init.blocks.InitBlocksShips.custom.ShipyardBlock;
-import imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.ShipyardBlockEntity;
+import imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.shipyard.ShipyardBlockEntity;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;

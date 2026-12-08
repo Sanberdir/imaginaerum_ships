@@ -1,5 +1,8 @@
-package imaginaerum_ships.common.init.blocks.InitBlocksShips.entity;
+package imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.ship;
 
+import imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.ship.place.ShipPlaceContext;
+import imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.ship.place.ShipPlacePayload;
+import imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.ship.breaking.ShipBreakPayload;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
