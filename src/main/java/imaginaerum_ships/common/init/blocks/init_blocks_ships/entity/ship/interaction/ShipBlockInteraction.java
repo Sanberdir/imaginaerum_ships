@@ -3,16 +3,14 @@ package imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.inter
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.ShipBlockUpdatePayload;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.ShipEntity;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvent;
+import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.InteractionHand;
-import net.minecraft.world.level.block.Block;
-import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.level.block.DoorBlock;
-import net.minecraft.world.level.block.SoundType;
-import net.minecraft.world.level.block.TrapDoorBlock;
+import net.minecraft.world.level.block.*;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockSetType;
 import net.minecraft.world.phys.Vec3;
@@ -65,6 +63,24 @@ public final class ShipBlockInteraction {
 
             toggled = state.cycle(TrapDoorBlock.OPEN);
             sound = toggled.getValue(TrapDoorBlock.OPEN) ? type.trapdoorOpen() : type.trapdoorClose();
+        } else if (block instanceof FenceGateBlock) {
+            BlockSetType type = setTypeOf(state);
+            if (!type.canOpenByHand()) return false;
+
+            // Как в ванильном FenceGateBlock.use: при открытии калитка поворачивается
+            // так, чтобы распахнуться ОТ игрока. Направление игрока переводим в локальные
+            // координаты корабля (он может быть повёрнут на произвольный yaw).
+            if (!state.getValue(FenceGateBlock.OPEN)) {
+                Direction playerLocalDir = worldToLocalDirection(ship, player.getDirection());
+                if (state.getValue(FenceGateBlock.FACING) == playerLocalDir.getOpposite()) {
+                    state = state.setValue(FenceGateBlock.FACING, playerLocalDir);
+                }
+            }
+
+            toggled = state.cycle(FenceGateBlock.OPEN);
+            sound = toggled.getValue(FenceGateBlock.OPEN)
+                    ? SoundEvents.FENCE_GATE_OPEN
+                    : SoundEvents.FENCE_GATE_CLOSE;
         } else {
             return false;
         }
@@ -91,7 +107,20 @@ public final class ShipBlockInteraction {
 
         return true;
     }
+    private static Direction worldToLocalDirection(ShipEntity ship, Direction worldDir) {
+        // worldToLocal включает трансляцию и pivot, поэтому берём разность двух точек,
+        // чтобы осталась только матрица поворота.
+        Vec3 origin = ship.worldToLocal(Vec3.ZERO);
+        Vec3 tip    = ship.worldToLocal(new Vec3(worldDir.getStepX(), 0, worldDir.getStepZ()));
+        Vec3 local  = tip.subtract(origin);
 
+        // Округляем до ближайшей горизонтальной стороны
+        if (Math.abs(local.x) >= Math.abs(local.z)) {
+            return local.x >= 0 ? Direction.EAST : Direction.WEST;
+        } else {
+            return local.z >= 0 ? Direction.SOUTH : Direction.NORTH;
+        }
+    }
     /**
      * Тип двери/люка (дерево, железо, медь...). У TrapDoorBlock getType() защищённый,
      * поэтому тип подбирается по звуку блока, железо — явно (у железной двери звук METAL,

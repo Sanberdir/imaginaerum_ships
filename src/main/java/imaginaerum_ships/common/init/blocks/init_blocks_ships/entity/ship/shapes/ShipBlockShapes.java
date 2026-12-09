@@ -4,6 +4,7 @@ import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.ShipBl
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.ShipEntity;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.shapes.door.DoorShapeHandler;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.shapes.fence.FenceShapeHandler;
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.shapes.fence_gate.FenceGateShapeHandler;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.shapes.stairs.StairShapeHandler;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -28,6 +29,7 @@ public final class ShipBlockShapes {
     private static final List<ShipShapeHandler> HANDLERS = List.of(
             StairShapeHandler.INSTANCE,
             FenceShapeHandler.INSTANCE,
+            FenceGateShapeHandler.INSTANCE,
             DoorShapeHandler.INSTANCE
     );
 

@@ -1,8 +1,10 @@
 package imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship;
 
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.shapes.ShipBlockShapes;
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.shapes.fence_gate.FenceGateShapeHandler;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.shipyard.ShipyardStructure;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NbtOps;
@@ -13,17 +15,22 @@ import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.resources.RegistryOps;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.util.Mth;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityDimensions;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.entity.Pose;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.FenceGateBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.VoxelShape;
 import net.neoforged.neoforge.entity.IEntityWithComplexSpawn;
@@ -213,7 +220,31 @@ public class ShipEntity extends Entity implements IEntityWithComplexSpawn {
         ShipBlock b = blocks.get(pos);
         return b == null ? Blocks.AIR.defaultBlockState() : b.state();
     }
+// В классе ShipEntity
 
+    public InteractionResult interact(Player player, InteractionHand hand, Vec3 hitVec) {
+        // 1. Преобразуем мировые координаты в локальные
+        Vec3 localHit = worldToLocal(hitVec);
+        BlockPos localPos = BlockPos.containing(localHit);
+
+        // 2. Получаем состояние блока
+        BlockState state = getShipBlockState(localPos);
+        if (state.isAir()) {
+            return InteractionResult.PASS;
+        }
+
+        // 3. Ищем подходящий обработчик формы
+        //    (можно вынести логику поиска в отдельный метод, как в ShipBlockShapes)
+        if (state.getBlock() instanceof FenceGateBlock) {
+            // Создаём BlockHitResult (можно упростить, если не нужен)
+            BlockHitResult hitResult = new BlockHitResult(localHit, Direction.getNearest(localHit.x, localHit.y, localHit.z), localPos, false);
+            return FenceGateShapeHandler.INSTANCE.onUse(this, localPos, player, hand, hitResult);
+        }
+
+        // 4. Здесь можно добавить обработку других интерактивных блоков (двери, кнопки и т.д.)
+
+        return InteractionResult.PASS;
+    }
     public void setShipBlock(BlockPos pos, BlockState state) {
         Vec3 oldPivot = pivot;
 
