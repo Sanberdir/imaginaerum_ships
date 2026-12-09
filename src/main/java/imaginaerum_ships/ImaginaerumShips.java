@@ -1,8 +1,8 @@
 package imaginaerum_ships;
 
-import imaginaerum_ships.common.init.blocks.InitBlocksShips.InitBlocksShips;
-import imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.InitBlockEntitiesShips;
-import imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.InitEntitiesShips;
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.InitBlocksShips;
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.InitBlockEntitiesShips;
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.InitEntitiesShips;
 import imaginaerum_ships.common.init.item.InitItemsShips;
 import imaginaerum_ships.common.init.tab_menu.TabShips;
 import net.neoforged.api.distmarker.Dist;

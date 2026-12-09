@@ -1,7 +1,7 @@
 
 package imaginaerum_ships.mixin;
 
-import imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.ship.collision.ShipCollision;
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.collision.ShipCollision;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.phys.Vec3;

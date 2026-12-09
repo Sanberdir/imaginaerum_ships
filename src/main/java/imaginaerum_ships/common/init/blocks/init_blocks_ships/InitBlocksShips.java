@@ -1,0 +1,34 @@
+package imaginaerum_ships.common.init.blocks.init_blocks_ships;
+
+import imaginaerum_ships.ImaginaerumShips;
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.custom.ShipyardBlock;
+import imaginaerum_ships.common.init.item.InitItemsShips;
+import net.minecraft.world.item.BlockItem;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.SoundType;
+import net.minecraft.world.level.block.state.BlockBehaviour;
+import net.minecraft.world.level.material.MapColor;
+import net.neoforged.neoforge.registries.DeferredBlock;
+import net.neoforged.neoforge.registries.DeferredRegister;
+
+import java.util.function.Supplier;
+
+public class InitBlocksShips {
+    public static final DeferredRegister.Blocks BLOCKS =
+            DeferredRegister.createBlocks(ImaginaerumShips.MOD_ID);
+    public static final DeferredBlock<Block> SHIPYARD = registerBlock("shipyard",
+            () -> new ShipyardBlock(BlockBehaviour.Properties.of()
+                    .mapColor(MapColor.WOOD)
+                    .strength(2.5F)
+                    .sound(SoundType.NETHER_WOOD)));
+
+    private static <T extends Block> DeferredBlock<T> registerBlock(String name, Supplier<T> block) {
+        DeferredBlock<T> toReturn = BLOCKS.register(name, block);
+        registerBlockItem(name, toReturn);
+        return toReturn;
+    }
+    private static <T extends Block> void registerBlockItem(String name, DeferredBlock<T> block) {
+        InitItemsShips.ITEMS.register(name, () -> new BlockItem(block.get(), new Item.Properties()));
+    }
+}

@@ -2,10 +2,10 @@ package imaginaerum_ships.client;
 
 import imaginaerum_ships.ImaginaerumShips;
 
-import imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.ship.ShipBlockGetter;
-import imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.ship.breaking.ShipBreakPayload;
-import imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.ship.breaking.ShipPicker;
-import imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.ship.place.ShipPlacePayload;
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.ShipBlockGetter;
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.breaking.ShipBreakPayload;
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.breaking.ShipPicker;
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.place.ShipPlacePayload;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;

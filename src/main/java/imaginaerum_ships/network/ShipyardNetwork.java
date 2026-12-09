@@ -1,16 +1,17 @@
 package imaginaerum_ships.network;
 
 import imaginaerum_ships.ImaginaerumShips;
-import imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.*;
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.*;
 
-import imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.ship.*;
-import imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.ship.breaking.ShipBreakPayload;
-import imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.ship.breaking.ShipBreaking;
-import imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.ship.breaking.ShipMiningProgressPayload;
-import imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.ship.breaking.ShipMiningVisuals;
-import imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.ship.place.ShipPlacePayload;
-import imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.shipyard.ShipyardAssembler;
-import imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.shipyard.ShipyardBlockEntity;
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.*;
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.breaking.ShipBreakPayload;
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.breaking.ShipBreaking;
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.breaking.ShipMiningProgressPayload;
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.breaking.ShipMiningVisuals;
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.interaction.ShipInteractionHandler;
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.place.ShipPlacePayload;
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.shipyard.ShipyardAssembler;
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.shipyard.ShipyardBlockEntity;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;

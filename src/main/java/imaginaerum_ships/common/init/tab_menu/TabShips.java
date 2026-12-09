@@ -1,8 +1,7 @@
 package imaginaerum_ships.common.init.tab_menu;
 
 import imaginaerum_ships.ImaginaerumShips;
-import imaginaerum_ships.common.init.blocks.InitBlocksShips.InitBlocksShips;
-import imaginaerum_ships.common.init.item.InitItemsShips;
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.InitBlocksShips;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.CreativeModeTab;

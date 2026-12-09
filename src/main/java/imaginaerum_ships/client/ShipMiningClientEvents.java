@@ -1,8 +1,8 @@
 
 package imaginaerum_ships.client;
 
-import imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.ship.breaking.ShipBreakPayload;
-import imaginaerum_ships.common.init.blocks.InitBlocksShips.entity.ship.breaking.ShipPicker;
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.breaking.ShipBreakPayload;
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.breaking.ShipPicker;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
