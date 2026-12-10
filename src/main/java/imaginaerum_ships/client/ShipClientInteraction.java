@@ -12,6 +12,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.BlockItem;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
@@ -115,11 +116,20 @@ public final class ShipClientInteraction {
 
         LocalPlayer player = Minecraft.getInstance().player;
         if (player == null) return;
-        if (!(player.getItemInHand(event.getHand()).getItem() instanceof BlockItem)) return;
 
+        ItemStack stack = player.getItemInHand(event.getHand());
+
+        // Разрешаем взаимодействие пустой рукой и использование предметов.
+        // Для остальных предметов сервер сам определит способ взаимодействия.
         ShipPicker.Hit hit = target;
+
         PacketDistributor.sendToServer(new ShipPlacePayload(
-                hit.ship().getId(), hit.pos(), hit.face(), hit.localHit(), event.getHand()));
+                hit.ship().getId(),
+                hit.pos(),
+                hit.face(),
+                hit.localHit(),
+                event.getHand()
+        ));
 
         event.setSwingHand(true);
         event.setCanceled(true);

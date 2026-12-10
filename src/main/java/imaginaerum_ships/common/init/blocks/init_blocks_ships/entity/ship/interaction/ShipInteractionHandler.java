@@ -5,6 +5,7 @@ import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.ShipEn
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.breaking.ShipBreakPayload;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.place.ShipPlaceContext;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.place.ShipPlacePayload;
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.plot.ShipPlotManager;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -15,6 +16,7 @@ import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.block.RepeaterBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
@@ -58,9 +60,17 @@ public final class ShipInteractionHandler {
     // ------------------------------------------------------------------ использование / установка
 
     public static void handlePlace(ShipPlacePayload p, IPayloadContext ctx) {
+
         if (!(ctx.player() instanceof ServerPlayer player)) return;
         ServerLevel level = player.serverLevel();
-
+        System.out.println(
+                "[SHIP PLACE] RECEIVED"
+                        + " hand=" + p.hand()
+                        + " pos=" + p.pos()
+                        + " main=" + player.getMainHandItem()
+                        + " off=" + player.getOffhandItem()
+                        + " secondary=" + player.isSecondaryUseActive()
+        );
         if (!(level.getEntity(p.shipId()) instanceof ShipEntity ship) || ship.getPlot() == null) return;
         if (!canBuild(player) || !inReach(player, ship, p.pos())) return;
 
@@ -77,39 +87,102 @@ public final class ShipInteractionHandler {
         InteractionHand hand = p.hand();
         ItemStack stack = player.getItemInHand(hand);
 
-        // Как в ванили: присед с предметом в руке — не использовать блок, а ставить.
-        boolean holdingSomething = !player.getMainHandItem().isEmpty() || !player.getOffhandItem().isEmpty();
-        boolean skipBlockUse = player.isSecondaryUseActive() && holdingSomething;
+        boolean holdingSomething =
+                !player.getMainHandItem().isEmpty()
+                        || !player.getOffhandItem().isEmpty();
 
+        boolean skipBlockUse =
+                player.isSecondaryUseActive() && holdingSomething;
+        System.out.println(
+                "[SHIP PLACE] BLOCK USE"
+                        + " clicked=" + clicked
+                        + " stackEmpty=" + stack.isEmpty()
+                        + " skipBlockUse=" + skipBlockUse
+        );
         if (!skipBlockUse) {
-            ItemInteractionResult withItem = clicked.useItemOn(stack, level, player, hand, hit);
+            // Пустая основная рука: сразу вызываем обычное взаимодействие блока.
+            if (hand == InteractionHand.MAIN_HAND && stack.isEmpty()) {
+                System.out.println("[SHIP PLACE] EMPTY HAND -> useWithoutItem");
 
-            if (withItem.consumesAction()) {
-                player.swing(hand, true);
-                return;
-            }
-
-            if (withItem == ItemInteractionResult.PASS_TO_DEFAULT_BLOCK_INTERACTION
-                    && hand == InteractionHand.MAIN_HAND) {
                 InteractionResult plain = clicked.useWithoutItem(level, player, hit);
+
+                System.out.println("[SHIP PLACE] EMPTY HAND RESULT=" + plain);
 
                 if (plain.consumesAction()) {
                     player.swing(hand, true);
                     return;
                 }
+            } else {
+                ItemInteractionResult withItem =
+                        clicked.useItemOn(stack, level, player, hand, hit);
+
+                if (withItem.consumesAction()) {
+                    player.swing(hand, true);
+                    return;
+                }
+
+                if (hand == InteractionHand.MAIN_HAND
+                        && (stack.isEmpty()
+                        || withItem == ItemInteractionResult.PASS_TO_DEFAULT_BLOCK_INTERACTION)) {
+
+                    InteractionResult plain = clicked.useWithoutItem(level, player, hit);
+
+                    if (plain.consumesAction()) {
+                        player.swing(hand, true);
+                        return;
+                    }
+                }
             }
         }
 
-        if (stack.isEmpty()) return;
+        if (stack.isEmpty()) {
+            return;
+        }
+
 
         InteractionResult result;
 
         if (stack.getItem() instanceof BlockItem blockItem) {
-            // Своя ориентация (ступеньки, бочки, печи) — относительно корабля.
-            result = blockItem.place(new ShipPlaceContext(ship, player, hand, stack, hit));
+            ShipPlaceContext placeContext =
+                    new ShipPlaceContext(ship, player, hand, stack, hit);
+
+            result = blockItem.place(placeContext);
+
+            if (result.consumesAction()) {
+                // Реальная позиция установленного блока в plot.
+                BlockPos placedPos = placeContext.getClickedPos();
+
+                BlockState placedState = level.getBlockState(placedPos);
+
+                if (!placedState.isAir()) {
+                    var sound = placedState.getSoundType();
+
+                    // Переводим координаты plot в координаты настоящего мира.
+                    Vec3 worldPos = ShipPlotManager.plotToWorld(
+                            level,
+                            placedPos.getX() + 0.5,
+                            placedPos.getY() + 0.5,
+                            placedPos.getZ() + 0.5
+                    );
+
+                    if (worldPos != null) {
+                        level.playSound(
+                                null,
+                                worldPos.x,
+                                worldPos.y,
+                                worldPos.z,
+                                sound.getPlaceSound(),
+                                net.minecraft.sounds.SoundSource.BLOCKS,
+                                (sound.getVolume() + 1.0F) / 2.0F,
+                                sound.getPitch() * 0.8F
+                        );
+                    }
+                }
+            }
         } else {
-            // Кремень, мотыга, ведро и прочие предметы — ванильное useOn.
-            result = stack.useOn(new UseOnContext(level, player, hand, stack, hit));
+            result = stack.useOn(
+                    new UseOnContext(level, player, hand, stack, hit)
+            );
         }
 
         if (result.consumesAction()) player.swing(hand, true);

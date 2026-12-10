@@ -42,14 +42,37 @@ public abstract class ServerLevelMixin {
             at = @At("HEAD"),
             cancellable = true
     )
-    private void imaginaerum$remapSound(Player player, double x, double y, double z, Holder<SoundEvent> sound,
-                                        SoundSource source, float volume, float pitch, long seed, CallbackInfo ci) {
+    private void imaginaerum$remapSound(
+            Player player,
+            double x, double y, double z,
+            Holder<SoundEvent> sound,
+            SoundSource source,
+            float volume, float pitch, long seed,
+            CallbackInfo ci
+    ) {
+        System.out.println("[SHIP SOUND] CALLED"
+                + " pos=" + x + ", " + y + ", " + z
+                + " sound=" + sound.unwrapKey()
+                + " source=" + source);
+
         ServerLevel self = (ServerLevel) (Object) this;
+
         Vec3 world = ShipPlotManager.plotToWorld(self, x, y, z);
-        if (world == null) return;
+
+        if (world == null) {
+            System.out.println("[SHIP SOUND] NOT IN PLOT");
+            return;
+        }
+
+        System.out.println("[SHIP SOUND] REMAPPED TO " + world);
 
         ci.cancel();
-        self.playSeededSound(player, world.x, world.y, world.z, sound, source, volume, pitch, seed);
+
+        self.playSeededSound(
+                player,
+                world.x, world.y, world.z,
+                sound, source, volume, pitch, seed
+        );
     }
 
     @Inject(
