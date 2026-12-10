@@ -539,7 +539,6 @@ public final class ShipCollision {
 
         return result;
     }
-
     private static Vec3 clipAgainstShip(
             Entity entity,
             ShipEntity ship,
@@ -721,6 +720,12 @@ public final class ShipCollision {
 
         return localVectorToWorld(ship, clipped);
     }
+    /**
+     * Разрешает движение AABB относительно списка коллизионных боксов.
+     *
+     * Сохраняет существующий порядок разрешения столкновений:
+     * Y -> X -> Z.
+     */
     /**
      * Разрешает движение AABB относительно списка коллизионных боксов.
      *

@@ -230,20 +230,57 @@ public final class ShipInteractionHandler {
 
                 return;
             }
-            InteractionResult result = stack.useOn(new UseOnContext(level, player, hand, stack, hit));
-            System.out.println(
-                    "[SHIP PLACE RESULT] " +
-                            "result=" + result +
-                            " above=" + level.getBlockState(plotPos.above()) +
-                            " clickedAfter=" + level.getBlockState(plotPos)
+            BlockPlaceContext placeContext = new BlockPlaceContext(
+                    new UseOnContext(level, player, hand, stack, hit)
             );
+            BlockPos placementPos = placeContext.getClickedPos();
+
+            if (!level.getBlockState(placementPos).canBeReplaced(placeContext)) {
+                placementPos = placementPos.relative(placeContext.getClickedFace());
+            }
+
+            BlockPos localPlacementPos = ship.getPlot().toLocal(placementPos);
+
+            InteractionResult result = stack.useOn(
+                    new UseOnContext(level, player, hand, stack, hit)
+            );
+
             if (result.consumesAction()) {
                 player.swing(hand, true);
+
+                BlockState placedState = level.getBlockState(placementPos);
+
+                playPlacementSound(
+                        level,
+                        ship,
+                        localPlacementPos,
+                        placedState
+                );
             }
 
         } finally {
             player.setYRot(originalYaw);
         }
+    }
+    private static void playPlacementSound(
+            ServerLevel level,
+            ShipEntity ship,
+            BlockPos localPos,
+            BlockState state
+    ) {
+        Vec3 worldPos = ship.localToWorld(Vec3.atCenterOf(localPos));
+        SoundType sound = state.getSoundType();
+
+        level.playSound(
+                null,
+                worldPos.x,
+                worldPos.y,
+                worldPos.z,
+                sound.getPlaceSound(),
+                SoundSource.BLOCKS,
+                (sound.getVolume() + 1.0F) / 2.0F,
+                sound.getPitch() * 0.8F
+        );
     }
     private static InteractionResult placeCropDirect(
             ServerLevel level,
@@ -258,10 +295,10 @@ public final class ShipInteractionHandler {
                 new UseOnContext(level, player, hand, stack, hit)
         );
 
-        // BlockPlaceContext самостоятельно определяет позицию размещения.
+        // Позиция размещения в координатах plot.
         BlockPos plotPos = context.getClickedPos();
 
-        // Для ванильных культур требуется настоящая пашня.
+        // Для ванильных культур требуется пашня.
         if (!level.getBlockState(plotPos.below()).is(Blocks.FARMLAND)) {
             return InteractionResult.FAIL;
         }
@@ -270,35 +307,26 @@ public final class ShipInteractionHandler {
             return InteractionResult.FAIL;
         }
 
-        // Переводим координаты plot обратно в локальные координаты корабля.
+        // Переводим координаты plot в локальные координаты корабля.
         BlockPos localPos = ship.getPlot().toLocal(plotPos);
 
         if (!ship.canHoldBlockAt(localPos)) {
             return InteractionResult.FAIL;
         }
 
-        // Получаем состояние блока без ванильной проверки canSurvive.
         BlockState state = blockItem.getBlock().getStateForPlacement(context);
 
         if (state == null) {
-            state = blockItem.getBlock().defaultBlockState();
+            return InteractionResult.FAIL;
         }
 
-        // Записываем непосредственно в настоящий ShipPlotChunk.
+        // Устанавливаем культуру в настоящем ShipPlotChunk.
         if (!level.setBlock(plotPos, state, Block.UPDATE_ALL)) {
             return InteractionResult.FAIL;
         }
 
-        SoundType sound = state.getSoundType();
-
-        level.playSound(
-                null,
-                plotPos,
-                sound.getPlaceSound(),
-                SoundSource.BLOCKS,
-                (sound.getVolume() + 1.0F) / 2.0F,
-                sound.getPitch() * 0.8F
-        );
+        // Воспроизводим звук в мировых координатах корабля.
+        playPlacementSound(level, ship, localPos, state);
 
         player.awardStat(Stats.ITEM_USED.get(stack.getItem()));
 

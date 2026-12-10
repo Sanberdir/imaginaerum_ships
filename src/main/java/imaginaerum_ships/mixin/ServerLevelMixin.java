@@ -1,5 +1,6 @@
 package imaginaerum_ships.mixin;
 
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.ShipSoundManager;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.plot.ShipPlotManager;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
@@ -37,38 +38,47 @@ public abstract class ServerLevelMixin {
             cir.setReturnValue(true);
         }
     }
+
     @Inject(
             method = "playSeededSound(Lnet/minecraft/world/entity/player/Player;DDDLnet/minecraft/core/Holder;Lnet/minecraft/sounds/SoundSource;FFJ)V",
             at = @At("HEAD"),
             cancellable = true
     )
-    private void imaginaerum$remapSound(
+    private void imaginaerum$remapShipSound(
             Player player,
-            double x, double y, double z,
+            double x,
+            double y,
+            double z,
             Holder<SoundEvent> sound,
             SoundSource source,
-            float volume, float pitch, long seed,
+            float volume,
+            float pitch,
+            long seed,
             CallbackInfo ci
     ) {
+        ServerLevel level = (ServerLevel) (Object) this;
 
-
-        ServerLevel self = (ServerLevel) (Object) this;
-
-        Vec3 world = ShipPlotManager.plotToWorld(self, x, y, z);
+        Vec3 world = ShipSoundManager.remap(level, x, y, z);
 
         if (world == null) {
             return;
         }
 
-
         ci.cancel();
 
-        self.playSeededSound(
-                player,
-                world.x, world.y, world.z,
-                sound, source, volume, pitch, seed
+        level.playSeededSound(
+                null,
+                world.x,
+                world.y,
+                world.z,
+                sound,
+                source,
+                volume,
+                pitch,
+                seed
         );
     }
+
 
     @Inject(
             method = "levelEvent(Lnet/minecraft/world/entity/player/Player;ILnet/minecraft/core/BlockPos;I)V",
