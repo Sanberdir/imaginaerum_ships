@@ -119,18 +119,13 @@ public final class ShipyardNetwork {
             );
 
             if (ship == null) {
-                System.out.println("Ship creation failed: entity was not created");
                 return;
             }
 
-            System.out.println(
-                    "Ship created! UUID: " + ship.getUUID()
-            );
+
 
         } catch (RuntimeException exception) {
-            System.out.println(
-                    "Ship creation failed: " + exception.getMessage()
-            );
+
 
             exception.printStackTrace();
         }

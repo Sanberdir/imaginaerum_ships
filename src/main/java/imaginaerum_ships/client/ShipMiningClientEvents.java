@@ -148,10 +148,7 @@ public final class ShipMiningClientEvents {
         if (!mining) {
             return;
         }
-        System.out.println(
-                "[SHIP MINING CLIENT SEND] shipId=" + activeShipId +
-                        " pos=" + activePos
-        );
+
         PacketDistributor.sendToServer(ShipBreakPayload.stop());
 
         mining = false;

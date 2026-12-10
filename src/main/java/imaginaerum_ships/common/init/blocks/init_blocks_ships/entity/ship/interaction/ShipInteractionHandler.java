@@ -63,14 +63,7 @@ public final class ShipInteractionHandler {
 
         if (!(ctx.player() instanceof ServerPlayer player)) return;
         ServerLevel level = player.serverLevel();
-        System.out.println(
-                "[SHIP PLACE] RECEIVED"
-                        + " hand=" + p.hand()
-                        + " pos=" + p.pos()
-                        + " main=" + player.getMainHandItem()
-                        + " off=" + player.getOffhandItem()
-                        + " secondary=" + player.isSecondaryUseActive()
-        );
+
         if (!(level.getEntity(p.shipId()) instanceof ShipEntity ship) || ship.getPlot() == null) return;
         if (!canBuild(player) || !inReach(player, ship, p.pos())) return;
 
@@ -93,20 +86,13 @@ public final class ShipInteractionHandler {
 
         boolean skipBlockUse =
                 player.isSecondaryUseActive() && holdingSomething;
-        System.out.println(
-                "[SHIP PLACE] BLOCK USE"
-                        + " clicked=" + clicked
-                        + " stackEmpty=" + stack.isEmpty()
-                        + " skipBlockUse=" + skipBlockUse
-        );
+
         if (!skipBlockUse) {
             // Пустая основная рука: сразу вызываем обычное взаимодействие блока.
             if (hand == InteractionHand.MAIN_HAND && stack.isEmpty()) {
-                System.out.println("[SHIP PLACE] EMPTY HAND -> useWithoutItem");
 
                 InteractionResult plain = clicked.useWithoutItem(level, player, hit);
 
-                System.out.println("[SHIP PLACE] EMPTY HAND RESULT=" + plain);
 
                 if (plain.consumesAction()) {
                     player.swing(hand, true);

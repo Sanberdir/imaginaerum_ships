@@ -50,21 +50,16 @@ public abstract class ServerLevelMixin {
             float volume, float pitch, long seed,
             CallbackInfo ci
     ) {
-        System.out.println("[SHIP SOUND] CALLED"
-                + " pos=" + x + ", " + y + ", " + z
-                + " sound=" + sound.unwrapKey()
-                + " source=" + source);
+
 
         ServerLevel self = (ServerLevel) (Object) this;
 
         Vec3 world = ShipPlotManager.plotToWorld(self, x, y, z);
 
         if (world == null) {
-            System.out.println("[SHIP SOUND] NOT IN PLOT");
             return;
         }
 
-        System.out.println("[SHIP SOUND] REMAPPED TO " + world);
 
         ci.cancel();
 
