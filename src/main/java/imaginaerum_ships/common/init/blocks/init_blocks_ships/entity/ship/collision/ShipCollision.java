@@ -12,11 +12,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.List;
-import java.util.Map;
-import java.util.WeakHashMap;
+import java.util.*;
 
 public final class ShipCollision {
 
@@ -544,26 +540,26 @@ public final class ShipCollision {
         return result;
     }
 
-    /**
-     * Переводит движение в локальную систему корабля,
-     * разрешает столкновения с локальными AABB и переводит
-     * результат обратно в мировые координаты.
-     */
     private static Vec3 clipAgainstShip(
             Entity entity,
             ShipEntity ship,
             AABB worldBox,
             Vec3 worldMotion
     ) {
+        // Переводим тело и направление движения в координаты корабля.
         AABB localBox = worldToLocalAabb(ship, worldBox);
-
         Vec3 localMotion = worldVectorToLocal(ship, worldMotion);
 
+        // Максимальная высота автоматического подъёма сущности.
+        double maxUpStep = Math.max(0.0F, entity.maxUpStep());
+
+        // Область поиска препятствий.
+        // По Y учитываем пространство над игроком, необходимое для подъёма.
         AABB localSweep = localBox
                 .expandTowards(localMotion)
                 .inflate(
                         0.02,
-                        Math.max(0.02, entity.maxUpStep() + 0.02),
+                        Math.max(0.02, maxUpStep + 0.02),
                         0.02
                 );
 
@@ -575,20 +571,176 @@ public final class ShipCollision {
             }
         }
 
-        if (obstacles.isEmpty()) return worldMotion;
-
-        // Порядок соответствует ванильной коллизии:
-        // Y -> X -> Z.
-
-        double dy = localMotion.y;
-
-        for (AABB obstacle : obstacles) {
-            dy = clipY(localBox, obstacle, dy);
+        if (obstacles.isEmpty()) {
+            return worldMotion;
         }
 
-        AABB moved = localBox.move(0.0, dy, 0.0);
+        // ------------------------------------------------------------
+        // 1. Обычное перемещение без подъёма.
+        // ------------------------------------------------------------
 
-        double dx = localMotion.x;
+        Vec3 clipped = clipMotion(
+                localBox,
+                localMotion,
+                obstacles
+        );
+
+        boolean collidedX =
+                Math.abs(clipped.x - localMotion.x) > EPS;
+
+        boolean collidedZ =
+                Math.abs(clipped.z - localMotion.z) > EPS;
+
+        boolean horizontalCollision = collidedX || collidedZ;
+
+        // Если сущность двигалась вниз и столкнулась с поверхностью,
+        // считаем, что она приземлилась в этом тике.
+        boolean hitGround =
+                localMotion.y < -EPS
+                        && Math.abs(clipped.y - localMotion.y) > EPS;
+
+        // ------------------------------------------------------------
+        // 2. Проверяем, разрешён ли подъём.
+        // ------------------------------------------------------------
+
+        boolean canStep =
+                maxUpStep > EPS
+                        && (entity.onGround() || hitGround)
+                        && horizontalCollision;
+
+        if (!canStep) {
+            if (!collidedX
+                    && !collidedZ
+                    && Math.abs(clipped.y - localMotion.y) <= EPS) {
+                return worldMotion;
+            }
+
+            return localVectorToWorld(ship, clipped);
+        }
+
+        // Если в этом тике произошло приземление,
+        // сначала ставим базовый AABB на поверхность.
+        double baseYOffset = hitGround ? clipped.y : 0.0;
+
+        AABB stepBase = localBox.move(
+                0.0,
+                baseYOffset,
+                0.0
+        );
+
+        double flatDistanceSqr =
+                clipped.x * clipped.x
+                        + clipped.z * clipped.z;
+
+        // ------------------------------------------------------------
+        // 3. Собираем возможные высоты подъёма.
+        // ------------------------------------------------------------
+
+        TreeSet<Double> stepHeights = new TreeSet<>();
+
+        double minimumStepHeight = Math.max(0.0, clipped.y);
+
+        for (AABB obstacle : obstacles) {
+            // Высота верхней поверхности относительно ног сущности.
+            double height = obstacle.maxY - stepBase.minY;
+
+            if (height <= minimumStepHeight + EPS) {
+                continue;
+            }
+
+            if (height > maxUpStep + CONTACT) {
+                continue;
+            }
+
+            stepHeights.add(Math.min(height, maxUpStep));
+        }
+
+        // ------------------------------------------------------------
+        // 4. Пробуем подняться на каждую найденную поверхность.
+        //    Сначала пробуем меньшие высоты, как в Minecraft.
+        // ------------------------------------------------------------
+
+        for (double stepHeight : stepHeights) {
+
+            Vec3 attempt = clipMotion(
+                    stepBase,
+                    new Vec3(
+                            localMotion.x,
+                            stepHeight,
+                            localMotion.z
+                    ),
+                    obstacles
+            );
+
+            double attemptDistanceSqr =
+                    attempt.x * attempt.x
+                            + attempt.z * attempt.z;
+
+            // Подъём не помог пройти дальше обычного движения.
+            if (attemptDistanceSqr <= flatDistanceSqr + EPS) {
+                continue;
+            }
+
+            // --------------------------------------------------------
+            // 5. После подъёма разрешаем вертикальное движение вниз.
+            // --------------------------------------------------------
+
+            AABB steppedBox = stepBase.move(attempt);
+
+            // Сколько вертикального движения ещё осталось
+            // после первоначального перемещения и подъёма.
+            double remainingY =
+                    localMotion.y - (baseYOffset + attempt.y);
+
+            double resolvedDown = remainingY;
+
+            for (AABB obstacle : obstacles) {
+                resolvedDown = clipY(
+                        steppedBox,
+                        obstacle,
+                        resolvedDown
+                );
+            }
+
+            Vec3 stepped = new Vec3(
+                    attempt.x,
+                    baseYOffset + attempt.y + resolvedDown,
+                    attempt.z
+            );
+
+            // Подъём действительно позволил пройти дальше.
+            return localVectorToWorld(ship, stepped);
+        }
+
+        // Ни одна высота подъёма не помогла.
+        if (!collidedX
+                && !collidedZ
+                && Math.abs(clipped.y - localMotion.y) <= EPS) {
+            return worldMotion;
+        }
+
+        return localVectorToWorld(ship, clipped);
+    }
+    /**
+     * Разрешает движение AABB относительно списка коллизионных боксов.
+     *
+     * Сохраняет существующий порядок разрешения столкновений:
+     * Y -> X -> Z.
+     */
+    private static Vec3 clipMotion(
+            AABB box,
+            Vec3 motion,
+            List<AABB> obstacles
+    ) {
+        double dy = motion.y;
+
+        for (AABB obstacle : obstacles) {
+            dy = clipY(box, obstacle, dy);
+        }
+
+        AABB moved = box.move(0.0, dy, 0.0);
+
+        double dx = motion.x;
 
         for (AABB obstacle : obstacles) {
             dx = clipX(moved, obstacle, dx);
@@ -596,21 +748,14 @@ public final class ShipCollision {
 
         moved = moved.move(dx, 0.0, 0.0);
 
-        double dz = localMotion.z;
+        double dz = motion.z;
 
         for (AABB obstacle : obstacles) {
             dz = clipZ(moved, obstacle, dz);
         }
 
-        // Ничего не обрезано — возвращаем исходный вектор без пересчёта
-        // через повороты, чтобы не копить погрешность.
-        if (dx == localMotion.x && dy == localMotion.y && dz == localMotion.z) {
-            return worldMotion;
-        }
-
-        return localVectorToWorld(ship, new Vec3(dx, dy, dz));
+        return new Vec3(dx, dy, dz);
     }
-
     private static double clipX(AABB box, AABB obstacle, double value) {
         if (obstacle.maxY <= box.minY + CONTACT ||
                 obstacle.minY >= box.maxY - CONTACT ||
