@@ -26,19 +26,50 @@ public final class ShipMining {
             return 0.0F;
         }
 
-        return state.getDestroyProgress(
+        ShipBlockGetter getter = new ShipBlockGetter(ship);
+
+        float destroySpeed = state.getDestroySpeed(getter, localPos);
+
+        // Неразрушаемый блок.
+        if (destroySpeed < 0.0F) {
+            return 0.0F;
+        }
+
+        // Блок с нулевой прочностью (культуры, цветы и т. п.)
+        // должен разрушаться мгновенно.
+        if (destroySpeed == 0.0F) {
+            return 1.0F;
+        }
+
+        float progress = state.getDestroyProgress(
                 player,
-                new ShipBlockGetter(ship),
+                getter,
                 localPos
         );
+
+        // Защита от Infinity и NaN.
+        if (Float.isNaN(progress) || progress <= 0.0F) {
+            return 0.0F;
+        }
+
+        if (Float.isInfinite(progress)) {
+            return 1.0F;
+        }
+
+        return Math.min(progress, 1.0F);
     }
 
     /**
      * Проверка возможности получения дропа.
      */
-    public static boolean canHarvest(Player player, ShipEntity ship, BlockPos localPos) {
+    public static boolean canHarvest(
+            Player player,
+            ShipEntity ship,
+            BlockPos localPos
+    ) {
         BlockState state = ship.getShipBlockState(localPos);
 
-        return !state.isAir() && player.hasCorrectToolForDrops(state);
+        return !state.isAir()
+                && player.hasCorrectToolForDrops(state);
     }
 }

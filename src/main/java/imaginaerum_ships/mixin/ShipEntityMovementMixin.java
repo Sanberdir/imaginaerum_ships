@@ -27,7 +27,10 @@ public abstract class ShipEntityMovementMixin {
             Vec3 movement,
             CallbackInfo ci
     ) {
-        ShipCollision.beforeMove((Entity) (Object) this);
+        ShipCollision.beforeMove(
+                (Entity) (Object) this,
+                movement
+        );
     }
 
     @Redirect(
@@ -43,8 +46,6 @@ public abstract class ShipEntityMovementMixin {
     ) {
         Vec3 shipMotion = ShipCollision.collide(entity, movement);
 
-        // После корабельной коллизии запускаем настоящую
-        // ванильную коллизию с обычными блоками мира.
         return this.collide(shipMotion);
     }
 
@@ -57,6 +58,9 @@ public abstract class ShipEntityMovementMixin {
             Vec3 movement,
             CallbackInfo ci
     ) {
-        ShipCollision.afterMove((Entity) (Object) this);
+        ShipCollision.afterMove(
+                (Entity) (Object) this,
+                movement
+        );
     }
 }

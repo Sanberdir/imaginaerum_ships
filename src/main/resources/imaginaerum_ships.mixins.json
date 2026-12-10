@@ -5,7 +5,7 @@
   "compatibilityLevel": "JAVA_21",
   "mixins": [
     "ChunkSourceMixin",
-    "LevelAccessorMixin",
+    "CropBlockMixin",
     "LevelChunkInvoker",
     "LevelChunkMixin",
     "LevelMixin",

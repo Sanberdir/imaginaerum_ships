@@ -28,7 +28,7 @@ public final class ShipCollision {
      * координаты позволяла сущности «просочиться» сквозь борт/днище.
      */
     private static final double CONTACT = 1.0E-5;
-
+    private static final double STEP_SUPPORT_ABOVE = 0.05;
     private static final double SEARCH_RADIUS = 32.0;
 
     private static final double SUPPORT_ABOVE = 0.20;
@@ -106,13 +106,49 @@ public final class ShipCollision {
      * 2) Выталкивает сущность из корпуса, если корабль «наехал» на неё
      *    (плавучесть, поворот) или она по какой-то причине оказалась внутри.
      */
-    public static void beforeMove(Entity entity) {
+    public static void beforeMove(Entity entity, Vec3 movement) {
         if (entity instanceof ShipEntity || entity.isRemoved()) return;
 
         carryWithShip(entity);
         pushOutOfShips(entity);
-    }
 
+        updateGroundSupport(entity, movement);
+    }
+    /**
+     * Сообщает ванильной системе движения, что сущность
+     * стоит на поверхности корабля.
+     *
+     * Это необходимо для штатного алгоритма step-up,
+     * который использует Entity.onGround().
+     */
+    private static void updateGroundSupport(Entity entity, Vec3 movement) {
+        if (entity.noPhysics || entity.isSpectator() || entity.isPassenger()) {
+            return;
+        }
+
+        // Не устанавливаем onGround во время прыжка.
+        if (movement.y > EPS) {
+            return;
+        }
+
+        ShipEntity ship = findSupportShip(entity);
+
+        if (ship == null) {
+            return;
+        }
+
+        AABB localBox = worldToLocalAabb(
+                ship,
+                entity.getBoundingBox()
+        );
+
+        if (!hasSupport(ship, localBox, STEP_SUPPORT_ABOVE)) {
+            return;
+        }
+
+        entity.setOnGround(true);
+        entity.resetFallDistance();
+    }
     private static void carryWithShip(Entity entity) {
         Map<Entity, TrackingState> map = states(entity);
         TrackingState state;
@@ -270,14 +306,10 @@ public final class ShipCollision {
     // 2. ОТСЛЕЖИВАНИЕ СУЩНОСТИ НА КОРАБЛЕ
     // ------------------------------------------------------------
 
-    /**
-     * Вызывается после Entity.move().
-     *
-     * Определяет, стоит ли сущность на поверхности корабля.
-     * Если да — сохраняет локальную точку и текущий transform.
-     */
-    public static void afterMove(Entity entity) {
+    public static void afterMove(Entity entity, Vec3 movement) {
         if (entity instanceof ShipEntity || entity.isRemoved()) return;
+
+        updateGroundSupport(entity, movement);
 
         ShipEntity ship = findSupportShip(entity);
 

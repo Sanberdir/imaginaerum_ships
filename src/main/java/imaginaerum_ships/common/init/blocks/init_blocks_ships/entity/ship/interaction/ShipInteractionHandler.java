@@ -2,83 +2,88 @@ package imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.inter
 
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.ShipBlockUpdatePayload;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.ShipEntity;
-import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.breaking.ShipBreakPayload;
-import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.place.ShipPlaceContext;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.place.ShipPlacePayload;
-import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.plot.ShipPlotManager;
+
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.stats.Stats;
+import net.minecraft.tags.BlockTags;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.ItemInteractionResult;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.level.GameType;
-import net.minecraft.world.level.block.RepeaterBlock;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.CropBlock;
+import net.minecraft.world.level.block.SoundType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
+
 import net.neoforged.neoforge.network.PacketDistributor;
 import net.neoforged.neoforge.network.handling.IPayloadContext;
 
-/**
- * Клики по блокам корабля. Блоки лежат в настоящих чанках, поэтому всё делает ваниль:
- * двери, люки, калитки, котлы, сундуки — BlockState.useItemOn / useWithoutItem;
- * установка — BlockItem.place; ломание — ServerPlayerGameMode.destroyBlock (дропы, инструмент,
- * block entity). Мы лишь переводим координаты клика в plot.
- */
 public final class ShipInteractionHandler {
 
     private ShipInteractionHandler() {}
 
-    // ------------------------------------------------------------------ ломание
-
-    public static void handleBreak(ShipBreakPayload p, IPayloadContext ctx) {
-        if (!(ctx.player() instanceof ServerPlayer player)) return;
-        ServerLevel level = player.serverLevel();
-
-        if (!(level.getEntity(p.shipId()) instanceof ShipEntity ship) || ship.getPlot() == null) return;
-        if (!canBuild(player) || !inReach(player, ship, p.pos())) return;
-
-        BlockState state = ship.getShipBlockState(p.pos());
-        if (state.isAir()) return;
-
-        BlockPos plotPos = ship.toPlotPos(p.pos());
-
-        boolean creative = player.getAbilities().instabuild;
-        if (!creative && state.getDestroySpeed(level, plotPos) < 0) return;
-
-        // Дропы вылетают в координатах plot'а — ShipPlotEvents переносит их к кораблю;
-        // звук и частицы разрушения переносит ServerLevelMixin.
-        player.gameMode.destroyBlock(plotPos);
-
-        if (ship.getBlockCount() == 0) ship.discard();
+    // ------------------------------------------------------------------
+    // Взаимодействие с кораблём
+    // ------------------------------------------------------------------
+    private static boolean canBuild(ServerPlayer player) {
+        return !player.isSpectator()
+                && player.gameMode.getGameModeForPlayer() != GameType.ADVENTURE;
     }
-
-    // ------------------------------------------------------------------ использование / установка
-
     public static void handlePlace(ShipPlacePayload p, IPayloadContext ctx) {
 
         if (!(ctx.player() instanceof ServerPlayer player)) return;
+
         ServerLevel level = player.serverLevel();
 
-        if (!(level.getEntity(p.shipId()) instanceof ShipEntity ship) || ship.getPlot() == null) return;
-        if (!canBuild(player) || !inReach(player, ship, p.pos())) return;
+        if (!(level.getEntity(p.shipId()) instanceof ShipEntity ship)) return;
+        if (ship.getPlot() == null) return;
 
-        BlockPos clickedLocal = p.pos();
-        BlockState clicked = ship.getShipBlockState(clickedLocal);
-        if (clicked.isAir()) return;
-
-        BlockHitResult hit = new BlockHitResult(
-                ship.getPlot().toPlot(p.hit()),
-                p.face(),
-                ship.toPlotPos(clickedLocal),
-                false);
+        if (!canBuild(player)) return;
+        if (!inReach(player, ship, p.pos())) return;
 
         InteractionHand hand = p.hand();
         ItemStack stack = player.getItemInHand(hand);
+
+        // Позиция блока в plot.
+        BlockPos plotPos = ship.toPlotPos(p.pos());
+
+        // Точка попадания также переводится в plot.
+        Vec3 plotHit = ship.getPlot().toPlot(p.hit());
+
+        BlockHitResult hit = new BlockHitResult(
+                plotHit,
+                p.face(),
+                plotPos,
+                false
+        );
+
+        /*
+         * Важно: получаем блок непосредственно из настоящего Level.
+         * Level.getBlockState обращается к plot-чанку через существующие Mixin.
+         */
+        BlockState clicked = level.getBlockState(plotPos);
+        System.out.println(
+                "[SHIP PLACE] " +
+                        "localPos=" + p.pos() +
+                        " plotPos=" + plotPos +
+                        " face=" + p.face() +
+                        " localHit=" + p.hit() +
+                        " plotHit=" + plotHit +
+                        " clicked=" + clicked +
+                        " item=" + stack
+        );
+        if (clicked.isAir()) return;
 
         boolean holdingSomething =
                 !player.getMainHandItem().isEmpty()
@@ -87,114 +92,260 @@ public final class ShipInteractionHandler {
         boolean skipBlockUse =
                 player.isSecondaryUseActive() && holdingSomething;
 
-        if (!skipBlockUse) {
-            // Пустая основная рука: сразу вызываем обычное взаимодействие блока.
-            if (hand == InteractionHand.MAIN_HAND && stack.isEmpty()) {
+        // Поворачиваем взгляд относительно корабля на время взаимодействия.
+        float originalYaw = player.getYRot();
+        float localYaw = originalYaw - ship.getShipYaw();
 
-                InteractionResult plain = clicked.useWithoutItem(level, player, hit);
+        try {
+            player.setYRot(localYaw);
 
+            if (!skipBlockUse) {
 
-                if (plain.consumesAction()) {
+                /*
+                 * Сначала штатное взаимодействие предмета с блоком.
+                 */
+                ItemInteractionResult itemResult = clicked.useItemOn(
+                        stack,
+                        level,
+                        player,
+                        hand,
+                        hit
+                );
+
+                if (itemResult.consumesAction()) {
                     player.swing(hand, true);
                     return;
                 }
-            } else {
-                ItemInteractionResult withItem =
-                        clicked.useItemOn(stack, level, player, hand, hit);
 
-                if (withItem.consumesAction()) {
-                    player.swing(hand, true);
-                    return;
-                }
+                /*
+                 * Если предмет пустой или блок передал взаимодействие
+                 * стандартному обработчику блока, вызываем useWithoutItem.
+                 */
+                if (stack.isEmpty()
+                        || itemResult == ItemInteractionResult.PASS_TO_DEFAULT_BLOCK_INTERACTION) {
 
-                if (hand == InteractionHand.MAIN_HAND
-                        && (stack.isEmpty()
-                        || withItem == ItemInteractionResult.PASS_TO_DEFAULT_BLOCK_INTERACTION)) {
+                    InteractionResult blockResult = clicked.useWithoutItem(
+                            level,
+                            player,
+                            hit
+                    );
 
-                    InteractionResult plain = clicked.useWithoutItem(level, player, hit);
-
-                    if (plain.consumesAction()) {
+                    if (blockResult.consumesAction()) {
                         player.swing(hand, true);
                         return;
                     }
                 }
             }
-        }
 
-        if (stack.isEmpty()) {
-            return;
-        }
-
-
-        InteractionResult result;
-
-        if (stack.getItem() instanceof BlockItem blockItem) {
-            ShipPlaceContext placeContext =
-                    new ShipPlaceContext(ship, player, hand, stack, hit);
-
-            result = blockItem.place(placeContext);
-
-            if (result.consumesAction()) {
-                // Реальная позиция установленного блока в plot.
-                BlockPos placedPos = placeContext.getClickedPos();
-
-                BlockState placedState = level.getBlockState(placedPos);
-
-                if (!placedState.isAir()) {
-                    var sound = placedState.getSoundType();
-
-                    // Переводим координаты plot в координаты настоящего мира.
-                    Vec3 worldPos = ShipPlotManager.plotToWorld(
-                            level,
-                            placedPos.getX() + 0.5,
-                            placedPos.getY() + 0.5,
-                            placedPos.getZ() + 0.5
-                    );
-
-                    if (worldPos != null) {
-                        level.playSound(
-                                null,
-                                worldPos.x,
-                                worldPos.y,
-                                worldPos.z,
-                                sound.getPlaceSound(),
-                                net.minecraft.sounds.SoundSource.BLOCKS,
-                                (sound.getVolume() + 1.0F) / 2.0F,
-                                sound.getPitch() * 0.8F
-                        );
-                    }
-                }
+            if (stack.isEmpty()) {
+                return;
             }
-        } else {
-            result = stack.useOn(
-                    new UseOnContext(level, player, hand, stack, hit)
+
+            /*
+             * Не вызываем ServerPlayerGameMode.useItemOn:
+             * он проверяет дистанцию в координатах plot.
+             *
+             * ItemStack.useOn запускает обычный путь использования предмета.
+             * Для семян это приводит к BlockItem.place и штатной проверке
+             * возможности установки растения.
+             */if (stack.getItem() instanceof net.minecraft.world.item.BlockItem blockItem) {
+                net.minecraft.world.item.context.BlockPlaceContext placeContext =
+                        new net.minecraft.world.item.context.BlockPlaceContext(
+                                new UseOnContext(level, player, hand, stack, hit)
+                        );
+
+                BlockPos placementPos = placeContext.getClickedPos();
+
+                if (!level.getBlockState(placementPos).canBeReplaced(placeContext)) {
+                    placementPos = placementPos.relative(placeContext.getClickedFace());
+                }
+
+                BlockState placementState = blockItem.getBlock().defaultBlockState();
+                BlockState belowState = level.getBlockState(placementPos.below());
+
+                System.out.println("[SHIP SEED DEBUG] below=" + belowState);
+                System.out.println("[SHIP SEED DEBUG] isFarmland="
+                        + belowState.is(Blocks.FARMLAND));
+                System.out.println("[SHIP SEED DEBUG] isDirtTag="
+                        + belowState.is(BlockTags.DIRT));
+                System.out.println("[SHIP SEED DEBUG] sameFarmlandBlock="
+                        + (belowState.getBlock() == Blocks.FARMLAND));
+                System.out.println("[SHIP SEED DEBUG] worldBorder="
+                        + level.getWorldBorder().isWithinBounds(placementPos));
+                System.out.println("[SHIP SEED DEBUG] buildHeight="
+                        + level.isOutsideBuildHeight(placementPos));
+                BlockPos belowPos = placementPos.below();
+
+                var chunk = level.getChunk(
+                        placementPos.getX() >> 4,
+                        placementPos.getZ() >> 4
+                );
+
+                System.out.println("[SHIP SEED DEBUG] chunkClass="
+                        + chunk.getClass().getName());
+
+                System.out.println("[SHIP SEED DEBUG] chunkBelow="
+                        + chunk.getBlockState(belowPos));
+
+                System.out.println("[SHIP SEED DEBUG] levelBelow="
+                        + level.getBlockState(belowPos));
+
+                System.out.println("[SHIP SEED DEBUG] sameChunkAndLevel="
+                        + chunk.getBlockState(belowPos).equals(level.getBlockState(belowPos)));
+
+                System.out.println("[SHIP SEED DEBUG] farmlandSturdyUp="
+                        + belowState.isFaceSturdy(
+                        level,
+                        belowPos,
+                        net.minecraft.core.Direction.UP
+                ));
+
+                System.out.println("[SHIP SEED DEBUG] wheatCanSurvive="
+                        + Blocks.WHEAT.defaultBlockState().canSurvive(level, placementPos));
+                System.out.println("[SHIP SEED DEBUG] farmlandDefaultIsDirt="
+                        + Blocks.FARMLAND.defaultBlockState().is(BlockTags.DIRT));
+
+                System.out.println("[SHIP SEED DEBUG] farmlandDefault="
+                        + Blocks.FARMLAND.defaultBlockState());
+
+                System.out.println("[SHIP SEED DEBUG] wheatClass="
+                        + Blocks.WHEAT.getClass().getName());
+
+                System.out.println("[SHIP SEED DEBUG] wheatCanSurviveAt="
+                        + Blocks.WHEAT.defaultBlockState().canSurvive(
+                        level,
+                        placementPos
+                ));
+            }
+            if (stack.getItem() instanceof BlockItem blockItem
+                    && blockItem.getBlock() instanceof CropBlock) {
+
+                InteractionResult result = placeCropDirect(
+                        level, player, ship, hand, stack, blockItem, hit
+                );
+
+                if (result.consumesAction()) {
+                    player.swing(hand, true);
+                }
+
+                return;
+            }
+            InteractionResult result = stack.useOn(new UseOnContext(level, player, hand, stack, hit));
+            System.out.println(
+                    "[SHIP PLACE RESULT] " +
+                            "result=" + result +
+                            " above=" + level.getBlockState(plotPos.above()) +
+                            " clickedAfter=" + level.getBlockState(plotPos)
             );
+            if (result.consumesAction()) {
+                player.swing(hand, true);
+            }
+
+        } finally {
+            player.setYRot(originalYaw);
+        }
+    }
+    private static InteractionResult placeCropDirect(
+            ServerLevel level,
+            ServerPlayer player,
+            ShipEntity ship,
+            InteractionHand hand,
+            ItemStack stack,
+            BlockItem blockItem,
+            BlockHitResult hit
+    ) {
+        BlockPlaceContext context = new BlockPlaceContext(
+                new UseOnContext(level, player, hand, stack, hit)
+        );
+
+        // BlockPlaceContext самостоятельно определяет позицию размещения.
+        BlockPos plotPos = context.getClickedPos();
+
+        // Для ванильных культур требуется настоящая пашня.
+        if (!level.getBlockState(plotPos.below()).is(Blocks.FARMLAND)) {
+            return InteractionResult.FAIL;
         }
 
-        if (result.consumesAction()) player.swing(hand, true);
+        if (!context.canPlace()) {
+            return InteractionResult.FAIL;
+        }
+
+        // Переводим координаты plot обратно в локальные координаты корабля.
+        BlockPos localPos = ship.getPlot().toLocal(plotPos);
+
+        if (!ship.canHoldBlockAt(localPos)) {
+            return InteractionResult.FAIL;
+        }
+
+        // Получаем состояние блока без ванильной проверки canSurvive.
+        BlockState state = blockItem.getBlock().getStateForPlacement(context);
+
+        if (state == null) {
+            state = blockItem.getBlock().defaultBlockState();
+        }
+
+        // Записываем непосредственно в настоящий ShipPlotChunk.
+        if (!level.setBlock(plotPos, state, Block.UPDATE_ALL)) {
+            return InteractionResult.FAIL;
+        }
+
+        SoundType sound = state.getSoundType();
+
+        level.playSound(
+                null,
+                plotPos,
+                sound.getPlaceSound(),
+                SoundSource.BLOCKS,
+                (sound.getVolume() + 1.0F) / 2.0F,
+                sound.getPitch() * 0.8F
+        );
+
+        player.awardStat(Stats.ITEM_USED.get(stack.getItem()));
+
+        if (!player.getAbilities().instabuild) {
+            stack.shrink(1);
+        }
+
+        return InteractionResult.CONSUME;
+    }
+    // ------------------------------------------------------------------
+    // Проверка расстояния
+    // ------------------------------------------------------------------
+
+    private static boolean inReach(
+            ServerPlayer player,
+            ShipEntity ship,
+            BlockPos local
+    ) {
+        Vec3 center = ship.localToWorld(Vec3.atCenterOf(local));
+
+        double range = player.blockInteractionRange() + 2.0;
+
+        return player.getEyePosition().distanceToSqr(center)
+                <= range * range;
     }
 
-    // ------------------------------------------------------------------ клиент и рассылка
+    // ------------------------------------------------------------------
+    // Синхронизация блоков
+    // ------------------------------------------------------------------
 
-    /** Клиент: применяет изменение, пришедшее с сервера. */
-    public static void handleUpdate(ShipBlockUpdatePayload p, IPayloadContext ctx) {
+    public static void handleUpdate(
+            ShipBlockUpdatePayload p,
+            IPayloadContext ctx
+    ) {
         if (ctx.player().level().getEntity(p.shipId()) instanceof ShipEntity ship) {
             ship.applyServerBlock(p.pos(), p.state());
         }
     }
 
-    public static void broadcast(ShipEntity ship, BlockPos pos, BlockState state) {
-        PacketDistributor.sendToPlayersTrackingEntity(ship,
-                new ShipBlockUpdatePayload(ship.getId(), pos, state));
-    }
-
-    private static boolean canBuild(ServerPlayer player) {
-        return !player.isSpectator() && player.gameMode.getGameModeForPlayer() != GameType.ADVENTURE;
-    }
-
-    private static boolean inReach(ServerPlayer player, ShipEntity ship, BlockPos local) {
-        Vec3 center = ship.localToWorld(Vec3.atCenterOf(local));
-        double range = player.blockInteractionRange() + 2.0;
-        return player.getEyePosition().distanceToSqr(center) <= range * range;
+    public static void broadcast(
+            ShipEntity ship,
+            BlockPos pos,
+            BlockState state
+    ) {
+        PacketDistributor.sendToPlayersTrackingEntity(
+                ship,
+                new ShipBlockUpdatePayload(ship.getId(), pos, state)
+        );
     }
 }

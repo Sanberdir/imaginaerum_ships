@@ -193,45 +193,70 @@ public final class ShipBreaking {
 
     private static void destroyBlock(ServerPlayer player, ShipEntity ship, BlockPos localPos) {
         ServerLevel level = player.serverLevel();
+
+        // Получаем состояние блока.
         BlockState state = ship.getShipBlockState(localPos);
-        if (state.getBlock() instanceof DoorBlock && state.getValue(DoorBlock.HALF) == DoubleBlockHalf.UPPER) {
+
+        // Если попали в верхнюю половину двери — ломаем нижнюю.
+        if (state.getBlock() instanceof DoorBlock
+                && state.getValue(DoorBlock.HALF) == DoubleBlockHalf.UPPER) {
+
             BlockPos lowerPos = localPos.below();
             BlockState lower = ship.getShipBlockState(lowerPos);
-            if (lower.is(state.getBlock()) && lower.getValue(DoorBlock.HALF) == DoubleBlockHalf.LOWER) {
+
+            if (lower.is(state.getBlock())
+                    && lower.getValue(DoorBlock.HALF) == DoubleBlockHalf.LOWER) {
                 localPos = lowerPos;
                 state = lower;
             }
         }
+
         if (state.isAir() || !canMine(player)) {
             return;
         }
 
+        // Координаты блока в реальном мире.
         Vec3 worldPoint = ship.localToWorld(Vec3.atCenterOf(localPos));
         BlockPos worldPos = BlockPos.containing(worldPoint);
+
+        // Координаты блока внутри участка корабля.
+        BlockPos plotPos = ship.toPlotPos(localPos);
 
         boolean creative = player.isCreative();
         GameType gameType = creative ? GameType.CREATIVE : GameType.SURVIVAL;
 
+        // Проверяем событие разрушения NeoForge.
         var breakEvent = CommonHooks.fireBlockBreak(
-                level, gameType, player, worldPos, state
+                level,
+                gameType,
+                player,
+                worldPos,
+                state
         );
 
         if (breakEvent.isCanceled()) {
             return;
         }
 
-        ItemStack tool = player.getMainHandItem();
+        // Сохраняем данные до удаления блока.
+        ItemStack tool = player.getMainHandItem().copy();
+
+        var blockEntity = ship.getShipBlockEntity(localPos);
 
         boolean canHarvest = !creative
                 && ShipMining.canHarvest(player, ship, localPos);
 
+        // Опыт рассчитываем до удаления.
         int experience = canHarvest
                 ? state.getExpDrop(level, worldPos, null, player, tool)
                 : 0;
 
+        // Удаляем блок из корабля.
         ship.setShipBlock(localPos, Blocks.AIR.defaultBlockState());
 
+        // Звук разрушения.
         var sound = state.getSoundType();
+
         level.playSound(
                 null,
                 worldPos,
@@ -241,29 +266,46 @@ public final class ShipBreaking {
                 sound.getPitch() * 0.8F
         );
 
+        // Обрабатываем разрушение блока.
         state.getBlock().destroy(level, worldPos, state);
 
+        // Выдаём дроп только при корректном инструменте.
         if (canHarvest) {
-            state.getBlock().playerDestroy(
-                    level, player, worldPos, state, null, tool
+            Block.dropResources(
+                    state,
+                    level,
+                    worldPos,
+                    blockEntity,
+                    player,
+                    tool
             );
         }
 
+        // Изнашиваем инструмент.
         if (!creative && !tool.isEmpty()) {
-            tool.mineBlock(level, state, worldPos, player);
+            player.getMainHandItem().mineBlock(
+                    level,
+                    state,
+                    worldPos,
+                    player
+            );
         }
 
+        // Выдаём опыт.
         if (experience > 0) {
             state.getBlock().popExperience(level, worldPos, experience);
         }
 
+        // Эффект разрушения блока.
         level.levelEvent(2001, worldPos, Block.getId(state));
 
+        // Если блоков больше нет — удаляем корабль.
         if (ship.getBlockCount() <= 0) {
             ship.discard();
             return;
         }
 
+        // Синхронизируем удаление блока клиентам.
         PacketDistributor.sendToPlayersTrackingEntityAndSelf(
                 ship,
                 new ShipBlockUpdatePayload(
