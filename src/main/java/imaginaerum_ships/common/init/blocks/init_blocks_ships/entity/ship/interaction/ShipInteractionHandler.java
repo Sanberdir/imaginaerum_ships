@@ -1,113 +1,126 @@
 package imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.interaction;
 
-import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.ShipBlockGetter;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.ShipBlockUpdatePayload;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.ShipEntity;
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.breaking.ShipBreakPayload;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.place.ShipPlaceContext;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.place.ShipPlacePayload;
-import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.breaking.ShipBreakPayload;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.sounds.SoundSource;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.ItemInteractionResult;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.level.GameType;
-import net.minecraft.world.level.block.Block;
-import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.level.block.SoundType;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.network.PacketDistributor;
 import net.neoforged.neoforge.network.handling.IPayloadContext;
 
+/**
+ * Клики по блокам корабля. Блоки лежат в настоящих чанках, поэтому всё делает ваниль:
+ * двери, люки, калитки, котлы, сундуки — BlockState.useItemOn / useWithoutItem;
+ * установка — BlockItem.place; ломание — ServerPlayerGameMode.destroyBlock (дропы, инструмент,
+ * block entity). Мы лишь переводим координаты клика в plot.
+ */
 public final class ShipInteractionHandler {
 
     private ShipInteractionHandler() {}
+
+    // ------------------------------------------------------------------ ломание
 
     public static void handleBreak(ShipBreakPayload p, IPayloadContext ctx) {
         if (!(ctx.player() instanceof ServerPlayer player)) return;
         ServerLevel level = player.serverLevel();
 
-        if (!(level.getEntity(p.shipId()) instanceof ShipEntity ship)) return;
+        if (!(level.getEntity(p.shipId()) instanceof ShipEntity ship) || ship.getPlot() == null) return;
         if (!canBuild(player) || !inReach(player, ship, p.pos())) return;
 
         BlockState state = ship.getShipBlockState(p.pos());
         if (state.isAir()) return;
 
+        BlockPos plotPos = ship.toPlotPos(p.pos());
+
         boolean creative = player.getAbilities().instabuild;
-        if (!creative && state.getDestroySpeed(new ShipBlockGetter(ship), p.pos()) < 0) return;
+        if (!creative && state.getDestroySpeed(level, plotPos) < 0) return;
 
-        BlockPos worldPos = worldPos(ship, p.pos());
-        ItemStack toolCopy = player.getMainHandItem().copy();
-        boolean correctTool = player.hasCorrectToolForDrops(state);
-        BlockState air = Blocks.AIR.defaultBlockState();
+        // Дропы вылетают в координатах plot'а — ShipPlotEvents переносит их к кораблю;
+        // звук и частицы разрушения переносит ServerLevelMixin.
+        player.gameMode.destroyBlock(plotPos);
 
-        ship.setShipBlock(p.pos(), air);
-        level.levelEvent(2001, worldPos, Block.getId(state));   // звук и частицы разрушения
-
-        if (!creative) {
-            player.getMainHandItem().mineBlock(level, state, worldPos, player);
-            if (correctTool) {
-                Block.dropResources(state, level, worldPos, null, player, toolCopy);
-            }
-        }
-
-        broadcast(ship, p.pos(), air);
         if (ship.getBlockCount() == 0) ship.discard();
     }
+
+    // ------------------------------------------------------------------ использование / установка
 
     public static void handlePlace(ShipPlacePayload p, IPayloadContext ctx) {
         if (!(ctx.player() instanceof ServerPlayer player)) return;
         ServerLevel level = player.serverLevel();
 
-        if (!(level.getEntity(p.shipId()) instanceof ShipEntity ship)) return;
+        if (!(level.getEntity(p.shipId()) instanceof ShipEntity ship) || ship.getPlot() == null) return;
         if (!canBuild(player) || !inReach(player, ship, p.pos())) return;
 
-        // --- ДОБАВЛЕННЫЙ БЛОК: логика использования (двери/люки) ---
-        // p.pos() — это клетка, по которой кликнули.
-        // Если там дверь или люк, tryUse её откроет и вернёт true.
-        if (ShipBlockInteraction.tryUse(player, ship, p.pos(), p.hand())) {
-            return; // Дверь открыта, ставить блок не нужно
+        BlockPos clickedLocal = p.pos();
+        BlockState clicked = ship.getShipBlockState(clickedLocal);
+        if (clicked.isAir()) return;
+
+        BlockHitResult hit = new BlockHitResult(
+                ship.getPlot().toPlot(p.hit()),
+                p.face(),
+                ship.toPlotPos(clickedLocal),
+                false);
+
+        InteractionHand hand = p.hand();
+        ItemStack stack = player.getItemInHand(hand);
+
+        // Как в ванили: присед с предметом в руке — не использовать блок, а ставить.
+        boolean holdingSomething = !player.getMainHandItem().isEmpty() || !player.getOffhandItem().isEmpty();
+        boolean skipBlockUse = player.isSecondaryUseActive() && holdingSomething;
+
+        if (!skipBlockUse) {
+            ItemInteractionResult withItem = clicked.useItemOn(stack, level, player, hand, hit);
+
+            if (withItem.consumesAction()) {
+                player.swing(hand, true);
+                return;
+            }
+
+            if (withItem == ItemInteractionResult.PASS_TO_DEFAULT_BLOCK_INTERACTION
+                    && hand == InteractionHand.MAIN_HAND) {
+                InteractionResult plain = clicked.useWithoutItem(level, player, hit);
+
+                if (plain.consumesAction()) {
+                    player.swing(hand, true);
+                    return;
+                }
+            }
         }
-        // -----------------------------------------------------------
 
-        ItemStack stack = player.getItemInHand(p.hand());
-        if (!(stack.getItem() instanceof BlockItem blockItem)) return;
-        if (ship.getShipBlockState(p.pos()).isAir()) return;
+        if (stack.isEmpty()) return;
 
-        // target — это ПУСТАЯ клетка, куда мы ставим блок
-        BlockPos target = p.pos().relative(p.face());
-        BlockState existing = ship.getShipBlockState(target);
-        if (!existing.isAir() && !existing.canBeReplaced()) return;
+        InteractionResult result;
 
-        // Передаём в контекст target (куда ставим) и p.hit()
-        ShipPlaceContext context = new ShipPlaceContext(
-                ship, player, p.hand(), stack, target, p.face(), p.hit());
-
-        BlockState state = blockItem.getBlock().getStateForPlacement(context);
-        if (state == null) return;
-
-        // Вода берётся из реального мира в этой точке, а на корабле её быть не должно
-        if (state.hasProperty(BlockStateProperties.WATERLOGGED)) {
-            state = state.setValue(BlockStateProperties.WATERLOGGED, false);
+        if (stack.getItem() instanceof BlockItem blockItem) {
+            // Своя ориентация (ступеньки, бочки, печи) — относительно корабля.
+            result = blockItem.place(new ShipPlaceContext(ship, player, hand, stack, hit));
+        } else {
+            // Кремень, мотыга, ведро и прочие предметы — ванильное useOn.
+            result = stack.useOn(new UseOnContext(level, player, hand, stack, hit));
         }
 
-        ship.setShipBlock(target, state);
-        broadcast(ship, target, state);
-
-        SoundType sound = state.getSoundType();
-        level.playSound(null, worldPos(ship, target), sound.getPlaceSound(), SoundSource.BLOCKS,
-                (sound.getVolume() + 1.0F) / 2.0F, sound.getPitch() * 0.8F);
-
-        if (!player.getAbilities().instabuild) stack.shrink(1);
+        if (result.consumesAction()) player.swing(hand, true);
     }
+
+    // ------------------------------------------------------------------ клиент и рассылка
 
     /** Клиент: применяет изменение, пришедшее с сервера. */
     public static void handleUpdate(ShipBlockUpdatePayload p, IPayloadContext ctx) {
         if (ctx.player().level().getEntity(p.shipId()) instanceof ShipEntity ship) {
-            ship.setShipBlock(p.pos(), p.state());
+            ship.applyServerBlock(p.pos(), p.state());
         }
     }
 
@@ -124,9 +137,5 @@ public final class ShipInteractionHandler {
         Vec3 center = ship.localToWorld(Vec3.atCenterOf(local));
         double range = player.blockInteractionRange() + 2.0;
         return player.getEyePosition().distanceToSqr(center) <= range * range;
-    }
-
-    private static BlockPos worldPos(ShipEntity ship, BlockPos local) {
-        return BlockPos.containing(ship.localToWorld(Vec3.atCenterOf(local)));
     }
 }

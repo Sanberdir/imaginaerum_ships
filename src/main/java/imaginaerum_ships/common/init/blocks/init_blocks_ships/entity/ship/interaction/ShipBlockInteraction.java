@@ -10,6 +10,8 @@ import net.minecraft.sounds.SoundEvent;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.*;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockSetType;
@@ -81,8 +83,38 @@ public final class ShipBlockInteraction {
             sound = toggled.getValue(FenceGateBlock.OPEN)
                     ? SoundEvents.FENCE_GATE_OPEN
                     : SoundEvents.FENCE_GATE_CLOSE;
+        } else if (block instanceof CauldronBlock) {
+            ItemStack held = player.getItemInHand(hand);
+
+            if (held.is(Items.WATER_BUCKET) && state.is(Blocks.CAULDRON)) {
+                toggled = Blocks.WATER_CAULDRON.defaultBlockState()
+                        .setValue(LayeredCauldronBlock.LEVEL, 3);
+                sound = SoundEvents.BUCKET_EMPTY;
+                if (!player.getAbilities().instabuild) {
+                    player.setItemInHand(hand, new ItemStack(Items.BUCKET));
+                }
+            } else if (held.is(Items.BUCKET) && state.is(Blocks.WATER_CAULDRON)) {
+                if (state.getValue(LayeredCauldronBlock.LEVEL) == 3) {
+                    toggled = Blocks.CAULDRON.defaultBlockState();
+                    sound = SoundEvents.BUCKET_FILL;
+                    if (!player.getAbilities().instabuild) {
+                        player.setItemInHand(hand, new ItemStack(Items.WATER_BUCKET));
+                    }
+                } else return false;
+            } else if (held.is(Items.GLASS_BOTTLE) && state.is(Blocks.WATER_CAULDRON)) {
+                int level = state.getValue(LayeredCauldronBlock.LEVEL);
+                if (level <= 1) return false;
+                toggled = state.setValue(LayeredCauldronBlock.LEVEL, level - 1);
+                sound = SoundEvents.BOTTLE_FILL;
+                if (!player.getAbilities().instabuild) {
+                    held.shrink(1);
+                    player.addItem(new ItemStack(Items.POTION));
+                }
+            } else {
+                return false; // другое взаимодействие не поддерживается
+            }
         } else {
-            return false;
+            return false; // <-- ДОБАВЬТЕ ЭТОТ ФИНАЛЬНЫЙ ELSE
         }
 
         ServerLevel level = player.serverLevel();

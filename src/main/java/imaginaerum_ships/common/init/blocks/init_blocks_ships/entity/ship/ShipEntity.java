@@ -1,10 +1,12 @@
 package imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship;
 
-import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.shapes.ShipBlockShapes;
-import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.shapes.fence_gate.FenceGateShapeHandler;
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.interaction.ShipInteractionHandler;
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.plot.ShipPlot;
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.plot.ShipPlotAllocator;
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.plot.ShipPlotChunk;
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.plot.ShipPlotManager;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.shipyard.ShipyardStructure;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.Direction;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NbtOps;
@@ -13,30 +15,39 @@ import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.resources.RegistryOps;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.util.Mth;
-import net.minecraft.world.InteractionHand;
-import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityDimensions;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.entity.Pose;
-import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.level.block.Block;
-import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.level.block.FenceGateBlock;
+import net.minecraft.world.level.block.*;
+import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.phys.AABB;
-import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.VoxelShape;
 import net.neoforged.neoforge.entity.IEntityWithComplexSpawn;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.*;
 
+/**
+ * Sub-level корабля.
+ *
+ * Блоки хранятся в настоящих чанках (см. {@link ShipPlot}) далеко от обычного мира, а сам
+ * ShipEntity — это «поза» (позиция + yaw) и физика (плавучесть). Map blocks — лишь индекс
+ * для рендерера, границ и коллизии; источник истины — чанки plot'а. Все изменения блоков
+ * (в том числе ванильные: двери, ступеньки, котлы) попадают в индекс через
+ * {@link ShipPlotChunk#setBlockState}.
+ *
+ * Публичный API (локальные координаты, localToWorld, getCollisionBoxes...) сохранён.
+ */
 public class ShipEntity extends Entity implements IEntityWithComplexSpawn {
 
     private static final EntityDataAccessor<Float> YAW =
@@ -50,8 +61,12 @@ public class ShipEntity extends Entity implements IEntityWithComplexSpawn {
     private static final double HORIZONTAL_DAMPING = 0.90;
     private static final double MIN_WATER_COVERAGE = 0.25;
 
+    /** Индекс блоков в локальных координатах (blockEntityData здесь всегда null). */
     private final Map<BlockPos, ShipBlock> blocks = new LinkedHashMap<>();
     private List<AABB> collisionBoxes;          // кэш, в локальных координатах
+
+    private ShipPlot plot;
+    private boolean bulkEditing;
 
     private BlockPos minBlock = BlockPos.ZERO;
     private BlockPos maxBlock = BlockPos.ZERO;
@@ -65,6 +80,7 @@ public class ShipEntity extends Entity implements IEntityWithComplexSpawn {
     private int lerpSteps;
     private float yawTarget;
     private int yawSteps;
+
     public ShipEntity(EntityType<?> entityType, Level level) {
         super(entityType, level);
     }
@@ -80,6 +96,7 @@ public class ShipEntity extends Entity implements IEntityWithComplexSpawn {
         yaw = value;
         entityData.set(YAW, value);
     }
+
     @Override
     public void lerpTo(double x, double y, double z, float yRot, float xRot, int steps) {
         lerpX = x;
@@ -87,6 +104,7 @@ public class ShipEntity extends Entity implements IEntityWithComplexSpawn {
         lerpZ = z;
         lerpSteps = 3;
     }
+
     @Override
     public void onSyncedDataUpdated(EntityDataAccessor<?> key) {
         super.onSyncedDataUpdated(key);
@@ -121,6 +139,95 @@ public class ShipEntity extends Entity implements IEntityWithComplexSpawn {
                 -dx * s + dz * c + pivot.z);
     }
 
+    // ---------------------------------------------------------------- plot
+
+    @Nullable
+    public ShipPlot getPlot() { return plot; }
+
+    /** Локальная позиция блока -> позиция в чанках plot'а (для ванильных вызовов Level). */
+    public BlockPos toPlotPos(BlockPos local) {
+        return plot.toPlot(local);
+    }
+
+    /** Точка в координатах plot'а -> мир. */
+    public Vec3 plotToWorld(Vec3 plotPoint) {
+        return localToWorld(plot.toLocal(plotPoint));
+    }
+
+    /** Точка в мире -> координаты plot'а. */
+    public Vec3 worldToPlot(Vec3 world) {
+        return plot.toPlot(worldToLocal(world));
+    }
+
+    public boolean canHoldBlockAt(BlockPos local) {
+        return plot != null && plot.canHold(local);
+    }
+
+    private void attachPlot(int index, int offsetX, int offsetZ) {
+        detachPlot();
+        plot = new ShipPlot(level(), this, index, offsetX, offsetZ);
+        ShipPlotManager.get(level()).register(plot);
+    }
+
+    private void detachPlot() {
+        if (plot == null) return;
+
+        ShipPlotManager.get(level()).unregister(plot);
+        plot.clear();
+        plot = null;
+    }
+
+    /** Выделяет новый plot (только сервер) с центром в данной локальной точке. */
+    private void allocatePlot(int localCenterX, int localCenterZ) {
+        if (!(level() instanceof ServerLevel serverLevel)) return;
+
+        int index = ShipPlotAllocator.get(serverLevel.getServer()).allocate();
+        attachPlot(index,
+                ShipPlot.centeredOffsetX(index, localCenterX),
+                ShipPlot.centeredOffsetZ(index, localCenterZ));
+    }
+
+    @Override
+    public void onRemovedFromLevel() {
+        super.onRemovedFromLevel();
+
+        int index = plot == null ? -1 : plot.getIndex();
+        RemovalReason reason = getRemovalReason();
+
+        detachPlot();
+
+        // Выгрузка чанка индекс сохраняет (корабль вернётся), убийство/discard — освобождает.
+        if (index >= 0 && reason != null && reason.shouldDestroy()
+                && level() instanceof ServerLevel serverLevel) {
+            ShipPlotAllocator.get(serverLevel.getServer()).free(index);
+        }
+    }
+
+    /**
+     * Вызывается из {@link ShipPlotChunk}: блок в plot'е изменился.
+     * На сервере разошлёт изменение клиентам.
+     */
+    public void onPlotBlockChanged(BlockPos local, BlockState state) {
+        BlockPos key = local.immutable();
+
+        if (state.isAir()) {
+            blocks.remove(key);
+        } else {
+            blocks.put(key, new ShipBlock(key, state, null));
+        }
+
+        collisionBoxes = null;
+
+        if (bulkEditing) return;
+
+        recalculateBounds();
+        refreshDimensions();
+
+        if (!level().isClientSide) {
+            ShipInteractionHandler.broadcast(this, key, state);
+        }
+    }
+
     // ---------------------------------------------------------------- данные
 
     public Vec3 getPivot() { return pivot; }
@@ -132,12 +239,42 @@ public class ShipEntity extends Entity implements IEntityWithComplexSpawn {
         return Collections.unmodifiableCollection(blocks.values());
     }
 
+    public BlockState getShipBlockState(BlockPos pos) {
+        ShipBlock b = blocks.get(pos);
+        return b == null ? Blocks.AIR.defaultBlockState() : b.state();
+    }
+
+    /** Block entity блока корабля (для рендерера сундуков, табличек и т.п.). */
+    @Nullable
+    public BlockEntity getShipBlockEntity(BlockPos local) {
+        return plot == null ? null : plot.getBlockEntity(local);
+    }
+
     public void setShipStructure(ShipyardStructure structure) {
-        blocks.clear();
+        clearBlocks();
 
         if (structure != null && !structure.isEmpty()) {
+            int minX = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE;
+            int maxX = Integer.MIN_VALUE, maxZ = Integer.MIN_VALUE;
+
             for (ShipyardStructure.CollectedBlock block : structure.blocks()) {
-                blocks.put(block.pos(), new ShipBlock(block.pos(), block.state(), block.blockEntityData()));
+                minX = Math.min(minX, block.pos().getX());
+                maxX = Math.max(maxX, block.pos().getX());
+                minZ = Math.min(minZ, block.pos().getZ());
+                maxZ = Math.max(maxZ, block.pos().getZ());
+            }
+
+            if (plot == null) {
+                allocatePlot(Math.floorDiv(minX + maxX, 2), Math.floorDiv(minZ + maxZ, 2));
+            }
+
+            bulkEditing = true;
+            try {
+                for (ShipyardStructure.CollectedBlock block : structure.blocks()) {
+                    placeRaw(block.pos(), block.state(), block.blockEntityData());
+                }
+            } finally {
+                bulkEditing = false;
             }
         }
 
@@ -145,13 +282,41 @@ public class ShipEntity extends Entity implements IEntityWithComplexSpawn {
         resetPivot();
         refreshDimensions();
     }
+
+    private void clearBlocks() {
+        if (plot != null) plot.clear();
+        blocks.clear();
+        collisionBoxes = null;
+    }
+
+    /**
+     * Кладёт блок прямо в чанк plot'а, без соседских обновлений и пакетов
+     * (структура при сборке, загрузка с диска, пакет с сервера на клиенте).
+     */
+    private void placeRaw(BlockPos local, BlockState state, @Nullable CompoundTag blockEntityData) {
+        if (plot == null || state.isAir() || !plot.canHold(local)) return;
+
+        BlockPos plotPos = plot.toPlot(local);
+        plot.ensureChunksAround(plotPos);
+
+        ShipPlotChunk chunk = plot.getOrCreateChunk(plotPos.getX() >> 4, plotPos.getZ() >> 4);
+        chunk.setBlockState(plotPos, state, false);
+
+        if (blockEntityData != null) {
+            BlockEntity blockEntity = chunk.getBlockEntity(plotPos);
+
+            if (blockEntity != null) {
+                blockEntity.loadWithComponents(blockEntityData.copy(), level().registryAccess());
+            }
+        }
+    }
+
     private void resetPivot() {
         pivot = blocks.isEmpty() ? Vec3.ZERO : new Vec3(
                 (minBlock.getX() + maxBlock.getX() + 1) / 2.0,
                 minBlock.getY(),
                 (minBlock.getZ() + maxBlock.getZ() + 1) / 2.0);
     }
-
 
     public AABB getLocalShipBounds() {
         return new AABB(
@@ -179,6 +344,7 @@ public class ShipEntity extends Entity implements IEntityWithComplexSpawn {
         return new AABB(minX, y, minZ, maxX, y + l.getYsize(), maxZ);
     }
 
+    /** Границы и счётчик по индексу. Pivot здесь не трогается (он фиксируется при создании). */
     private void recalculateBounds() {
         blockCount = blocks.size();
         collisionBoxes = null;
@@ -186,15 +352,13 @@ public class ShipEntity extends Entity implements IEntityWithComplexSpawn {
         if (blocks.isEmpty()) {
             minBlock = BlockPos.ZERO;
             maxBlock = BlockPos.ZERO;
-            pivot = Vec3.ZERO;
             return;
         }
 
         int minX = Integer.MAX_VALUE, minY = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE;
         int maxX = Integer.MIN_VALUE, maxY = Integer.MIN_VALUE, maxZ = Integer.MIN_VALUE;
 
-        for (ShipBlock block : blocks.values()) {
-            BlockPos pos = block.pos();
+        for (BlockPos pos : blocks.keySet()) {
             minX = Math.min(minX, pos.getX());
             minY = Math.min(minY, pos.getY());
             minZ = Math.min(minZ, pos.getZ());
@@ -205,8 +369,8 @@ public class ShipEntity extends Entity implements IEntityWithComplexSpawn {
 
         minBlock = new BlockPos(minX, minY, minZ);
         maxBlock = new BlockPos(maxX, maxY, maxZ);
-        pivot = new Vec3((minX + maxX + 1) / 2.0, minY, (minZ + maxZ + 1) / 2.0);
     }
+
     @Override
     public EntityDimensions getDimensions(Pose pose) {
         return EntityDimensions.scalable(1.0F, 1.0F);
@@ -216,64 +380,41 @@ public class ShipEntity extends Entity implements IEntityWithComplexSpawn {
     public AABB getBoundingBoxForCulling() {
         return getWorldShipBounds().inflate(1.0);
     }
-    public BlockState getShipBlockState(BlockPos pos) {
-        ShipBlock b = blocks.get(pos);
-        return b == null ? Blocks.AIR.defaultBlockState() : b.state();
-    }
-// В классе ShipEntity
 
-    public InteractionResult interact(Player player, InteractionHand hand, Vec3 hitVec) {
-        // 1. Преобразуем мировые координаты в локальные
-        Vec3 localHit = worldToLocal(hitVec);
-        BlockPos localPos = BlockPos.containing(localHit);
+    // ---------------------------------------------------------------- изменение блоков
 
-        // 2. Получаем состояние блока
-        BlockState state = getShipBlockState(localPos);
-        if (state.isAir()) {
-            return InteractionResult.PASS;
+    /**
+     * Ставит/убирает блок (локальные координаты) как обычный ванильный setBlock:
+     * с updateShape соседей, onPlace, block entity. Изменение уходит клиентам само.
+     *
+     * @return false, если блок не помещается в plot корабля
+     */
+    public boolean setShipBlock(BlockPos local, BlockState state) {
+        if (plot == null || !plot.canHold(local)) return false;
+
+        BlockPos plotPos = plot.toPlot(local);
+        plot.ensureChunksAround(plotPos);
+
+        if (level().isClientSide) {
+            applyServerBlock(local, state);
+            return true;
         }
 
-        // 3. Ищем подходящий обработчик формы
-        //    (можно вынести логику поиска в отдельный метод, как в ShipBlockShapes)
-        if (state.getBlock() instanceof FenceGateBlock) {
-            // Создаём BlockHitResult (можно упростить, если не нужен)
-            BlockHitResult hitResult = new BlockHitResult(localHit, Direction.getNearest(localHit.x, localHit.y, localHit.z), localPos, false);
-            return FenceGateShapeHandler.INSTANCE.onUse(this, localPos, player, hand, hitResult);
-        }
-
-        // 4. Здесь можно добавить обработку других интерактивных блоков (двери, кнопки и т.д.)
-
-        return InteractionResult.PASS;
-    }
-    public void setShipBlock(BlockPos pos, BlockState state) {
-        Vec3 oldPivot = pivot;
-
-        if (state.isAir()) {
-            blocks.remove(pos);
-        } else {
-            blocks.put(pos.immutable(), new ShipBlock(pos, state, null));
-        }
-
-        recalculateBounds();
-
-        if (!blocks.isEmpty()) {
-            pivot = oldPivot;
-        }
-
-        refreshDimensions();
-
-        // Ступеньки подстраивают форму под соседей (одинаково на сервере и клиенте).
-        ShipBlockShapes.updateAround(this, pos);
+        level().setBlock(plotPos, state, Block.UPDATE_ALL);
+        return true;
     }
 
-    /** Меняет только состояние блока (форма ступеньки). Границы не пересчитываются, block entity сохраняется. */
-   public void replaceShipBlockState(BlockPos pos, BlockState state) {
-        ShipBlock old = blocks.get(pos);
-        if (old == null || old.state().equals(state)) return;
+    /** Клиент: применяет итоговое состояние блока, пришедшее с сервера (без соседских обновлений). */
+    public void applyServerBlock(BlockPos local, BlockState state) {
+        if (plot == null || !plot.canHold(local)) return;
 
-        blocks.put(pos.immutable(), new ShipBlock(pos, state, old.blockEntityData()));
-        collisionBoxes = null;
+        BlockPos plotPos = plot.toPlot(local);
+        plot.ensureChunksAround(plotPos);
+
+        ShipPlotChunk chunk = plot.getOrCreateChunk(plotPos.getX() >> 4, plotPos.getZ() >> 4);
+        chunk.setBlockState(plotPos, state, false);
     }
+
     // ---------------------------------------------------------------- коллизия
 
     /** Коллизионные боксы корабля в локальных координатах. */
@@ -372,6 +513,35 @@ public class ShipEntity extends Entity implements IEntityWithComplexSpawn {
             setShipYaw(yaw + turnSpeed);
         }
         tickBuoyancy();
+        tickDripstones();
+    }
+
+    private int dripstoneTickCounter = 0;
+
+    /**
+     * В plot'е нет случайных тиков, поэтому капельник наполняет котёл здесь.
+     * setShipBlock — обычный ванильный setBlock, пакет клиентам уходит автоматически.
+     */
+    private void tickDripstones() {
+        if (++dripstoneTickCounter < 20) return; // раз в секунду
+        dripstoneTickCounter = 0;
+
+        for (ShipBlock shipBlock : new ArrayList<>(blocks.values())) {
+            if (!(shipBlock.state().getBlock() instanceof PointedDripstoneBlock)) continue;
+            BlockPos pos = shipBlock.pos();
+
+            BlockState above = getShipBlockState(pos.above());
+            FluidState fluid = above.getFluidState();
+            if (fluid.isEmpty()) continue;
+
+            BlockState below = getShipBlockState(pos.below());
+            if (!(below.getBlock() instanceof CauldronBlock)) continue;
+
+            if (fluid.is(FluidTags.WATER) && below.is(Blocks.CAULDRON)) {
+                setShipBlock(pos.below(), Blocks.WATER_CAULDRON.defaultBlockState()
+                        .setValue(LayeredCauldronBlock.LEVEL, 3));
+            }
+        }
     }
 
     private void tickBuoyancy() {
@@ -473,25 +643,41 @@ public class ShipEntity extends Entity implements IEntityWithComplexSpawn {
                     .result()
                     .ifPresent(stateTag -> blockTag.put("state", stateTag));
 
-            if (block.blockEntityData() != null) {
-                blockTag.put("block_entity", block.blockEntityData().copy());
+            BlockEntity blockEntity = getShipBlockEntity(block.pos());
+            if (blockEntity != null) {
+                blockTag.put("block_entity", blockEntity.saveWithFullMetadata(level().registryAccess()));
             }
             blockList.add(blockTag);
         }
+
         tag.putDouble("pivotX", pivot.x);
         tag.putDouble("pivotY", pivot.y);
         tag.putDouble("pivotZ", pivot.z);
         tag.put("blocks", blockList);
         tag.putFloat("yaw", yaw);
+
+        if (plot != null) {
+            tag.putInt("plotIndex", plot.getIndex());
+            tag.putInt("plotOffsetX", plot.getOffsetX());
+            tag.putInt("plotOffsetZ", plot.getOffsetZ());
+        }
     }
 
     @Override
     protected void readAdditionalSaveData(CompoundTag tag) {
+        detachPlot();
         blocks.clear();
+        collisionBoxes = null;
 
+        record Loaded(BlockPos pos, BlockState state, CompoundTag blockEntityData) {}
+
+        List<Loaded> loaded = new ArrayList<>();
         ListTag blockList = tag.getList("blocks", CompoundTag.TAG_COMPOUND);
         RegistryOps<net.minecraft.nbt.Tag> ops =
                 RegistryOps.create(NbtOps.INSTANCE, level().registryAccess());
+
+        int minX = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE;
+        int maxX = Integer.MIN_VALUE, maxZ = Integer.MIN_VALUE;
 
         for (int i = 0; i < blockList.size(); i++) {
             CompoundTag blockTag = blockList.getCompound(i);
@@ -502,12 +688,42 @@ public class ShipEntity extends Entity implements IEntityWithComplexSpawn {
             if (blockTag.contains("state")) {
                 state = BlockState.CODEC.parse(ops, blockTag.get("state")).result().orElse(state);
             }
+            if (state.isAir()) continue;
 
             CompoundTag blockEntityData = blockTag.contains("block_entity", CompoundTag.TAG_COMPOUND)
                     ? blockTag.getCompound("block_entity").copy()
                     : null;
 
-            blocks.put(pos, new ShipBlock(pos, state, blockEntityData));
+            loaded.add(new Loaded(pos, state, blockEntityData));
+
+            minX = Math.min(minX, pos.getX());
+            maxX = Math.max(maxX, pos.getX());
+            minZ = Math.min(minZ, pos.getZ());
+            maxZ = Math.max(maxZ, pos.getZ());
+        }
+
+        if (!loaded.isEmpty()) {
+            if (tag.contains("plotIndex") && tag.contains("plotOffsetX")) {
+                int index = tag.getInt("plotIndex");
+
+                if (level() instanceof ServerLevel serverLevel) {
+                    ShipPlotAllocator.get(serverLevel.getServer()).markUsed(index);
+                }
+
+                attachPlot(index, tag.getInt("plotOffsetX"), tag.getInt("plotOffsetZ"));
+            } else {
+                // Корабль, сохранённый до появления plot'ов: выделяем plot при первой загрузке.
+                allocatePlot(Math.floorDiv(minX + maxX, 2), Math.floorDiv(minZ + maxZ, 2));
+            }
+        }
+
+        bulkEditing = true;
+        try {
+            for (Loaded block : loaded) {
+                placeRaw(block.pos(), block.state(), block.blockEntityData());
+            }
+        } finally {
+            bulkEditing = false;
         }
 
         float savedYaw = tag.getFloat("yaw");
@@ -527,6 +743,7 @@ public class ShipEntity extends Entity implements IEntityWithComplexSpawn {
     public boolean isInvisible() {
         return true;
     }
+
     public record ShipBlock(BlockPos pos, BlockState state, CompoundTag blockEntityData) {
         public ShipBlock {
             pos = pos.immutable();

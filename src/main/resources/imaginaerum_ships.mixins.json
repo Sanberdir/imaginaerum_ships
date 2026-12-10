@@ -4,6 +4,13 @@
   "package": "imaginaerum_ships.mixin",
   "compatibilityLevel": "JAVA_21",
   "mixins": [
+    "ChunkSourceMixin",
+    "LevelAccessorMixin",
+    "LevelChunkInvoker",
+    "LevelChunkMixin",
+    "LevelMixin",
+    "LevelReaderMixin",
+    "ServerLevelMixin",
     "ShipEntityMovementMixin",
     "ShipPlayerEdgeMixin"
   ],
