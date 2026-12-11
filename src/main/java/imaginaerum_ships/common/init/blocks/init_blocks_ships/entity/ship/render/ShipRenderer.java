@@ -9,6 +9,7 @@ import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.ShipEn
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.ShipSelectionRenderer;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.breaking.ShipMiningRender;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.ItemBlockRenderTypes;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
@@ -16,10 +17,18 @@ import net.minecraft.client.renderer.block.BlockRenderDispatcher;
 import net.minecraft.client.renderer.entity.EntityRenderer;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
 import net.minecraft.client.renderer.texture.OverlayTexture;
+import net.minecraft.client.resources.model.BakedModel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
+import net.minecraft.util.RandomSource;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+import net.neoforged.neoforge.client.RenderTypeHelper;
+import net.neoforged.neoforge.client.model.data.ModelData;
 
 public class ShipRenderer extends EntityRenderer<ShipEntity> {
 
@@ -48,22 +57,30 @@ public class ShipRenderer extends EntityRenderer<ShipEntity> {
             BlockPos p = block.pos();
             pose.translate(p.getX(), p.getY(), p.getZ());
 
-            // Обычный рендер блока
-            blockRenderer.renderSingleBlock(
-                    block.state(),
-                    pose,
-                    buffers,
-                    light,
-                    OverlayTexture.NO_OVERLAY
-            );
+            net.minecraft.world.level.block.RenderShape shape = block.state().getRenderShape();
 
-            // Рендер трещин разрушения
-            ShipMiningRender.renderCrack(
-                    ship,
-                    p,
-                    pose,
-                    buffers
-            );
+// Блоки с обычной моделью. ENTITYBLOCK_ANIMATED (кровать, сундук...) здесь не рисуем,
+// иначе ваниль выводит предмет целиком для каждой половины.
+            if (shape == net.minecraft.world.level.block.RenderShape.MODEL) {
+                renderTinted(ship, block.state(), p, pose, buffers, light);
+            }
+
+// Блок-сущность (кровать, сундук, табличка, голова, баннер...)
+            BlockEntity be = ship.getShipBlockEntity(p);
+            if (be != null) {
+                @SuppressWarnings({"unchecked", "rawtypes"})
+                net.minecraft.client.renderer.blockentity.BlockEntityRenderer renderer =
+                        Minecraft.getInstance().getBlockEntityRenderDispatcher().getRenderer(be);
+
+                if (renderer != null) {
+                    renderer.render(be, partialTick, pose, buffers, light, OverlayTexture.NO_OVERLAY);
+                }
+            }
+            FluidState fluid = block.state().getFluidState();
+            if (!fluid.isEmpty()) {
+                renderFluid(ship, block.state(), fluid, p, pose, buffers);
+            }
+            ShipMiningRender.renderCrack(ship, p, pose, buffers);
 
             pose.popPose();
         }
@@ -102,7 +119,46 @@ public class ShipRenderer extends EntityRenderer<ShipEntity> {
         );
         super.render(ship, entityYaw, partialTick, pose, buffers, light);
     }
+    private void renderFluid(ShipEntity ship, BlockState state, FluidState fluid,
+                             BlockPos local, PoseStack pose, MultiBufferSource buffers) {
+        BlockPos plotPos = ship.toPlotPos(local);
+        VertexConsumer base = buffers.getBuffer(ItemBlockRenderTypes.getRenderLayer(fluid));
 
+        pose.pushPose();
+        // LiquidBlockRenderer кладёт вершины в координаты секции (pos & 15), убираем этот сдвиг.
+        pose.translate(-(plotPos.getX() & 15), -(plotPos.getY() & 15), -(plotPos.getZ() & 15));
+
+        blockRenderer.renderLiquid(
+                plotPos, Minecraft.getInstance().level,
+                new PoseConsumer(base, pose.last()), state, fluid);
+
+        pose.popPose();
+    }
+    private void renderTinted(ShipEntity ship, BlockState state, BlockPos local,
+                              PoseStack pose, MultiBufferSource buffers, int light) {
+        Minecraft mc = Minecraft.getInstance();
+
+        // Цвет считаем там, где блок реально стоит в мире, а не в plot'е.
+        BlockPos worldPos = BlockPos.containing(ship.localToWorld(Vec3.atCenterOf(local)));
+        int color = mc.getBlockColors().getColor(state, mc.level, worldPos, 0);
+
+        float r = 1.0F, g = 1.0F, b = 1.0F;
+        if (color != -1) {
+            r = (color >> 16 & 0xFF) / 255.0F;
+            g = (color >> 8 & 0xFF) / 255.0F;
+            b = (color & 0xFF) / 255.0F;
+        }
+
+        BakedModel model = blockRenderer.getBlockModel(state);
+
+        for (RenderType type : model.getRenderTypes(state, RandomSource.create(42L), ModelData.EMPTY)) {
+            blockRenderer.getModelRenderer().renderModel(
+                    pose.last(),
+                    buffers.getBuffer(RenderTypeHelper.getEntityRenderType(type, false)),
+                    state, model, r, g, b, light, OverlayTexture.NO_OVERLAY,
+                    ModelData.EMPTY, type);
+        }
+    }
 
     @Override
     public ResourceLocation getTextureLocation(ShipEntity entity) {

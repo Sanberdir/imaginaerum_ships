@@ -11,6 +11,7 @@ import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.GameType;
@@ -63,8 +64,12 @@ public final class ShipClientInteraction {
             resetBreak();
             return;
         }
-
         target = hit;
+
+        // Pick block: забираем клик до ванили
+        while (mc.options.keyPickItem.consumeClick()) {
+            pickShipBlock(hit);
+        }
 
         // Прячем ванильную цель, чтобы ваниль не ломала и не ставила блоки за кораблём
         mc.hitResult = BlockHitResult.miss(hit.worldHit(), Direction.UP, BlockPos.containing(hit.worldHit()));
@@ -117,10 +122,6 @@ public final class ShipClientInteraction {
         LocalPlayer player = Minecraft.getInstance().player;
         if (player == null) return;
 
-        ItemStack stack = player.getItemInHand(event.getHand());
-
-        // Разрешаем взаимодействие пустой рукой и использование предметов.
-        // Для остальных предметов сервер сам определит способ взаимодействия.
         ShipPicker.Hit hit = target;
 
         PacketDistributor.sendToServer(new ShipPlacePayload(
@@ -134,7 +135,49 @@ public final class ShipClientInteraction {
         event.setSwingHand(true);
         event.setCanceled(true);
     }
+    /** Аналог Minecraft.pickBlock() для блока корабля. */
+    private static void pickShipBlock(ShipPicker.Hit hit) {
+        Minecraft mc = Minecraft.getInstance();
+        LocalPlayer player = mc.player;
+        if (player == null || mc.level == null || mc.gameMode == null) return;
 
+        BlockState state = hit.ship().getShipBlockState(hit.pos());
+        if (state.isAir()) return;
+
+        // Для getCloneItemStack нужны координаты plot'а — именно там реально лежит блок.
+        BlockPos plotPos = hit.ship().toPlotPos(hit.pos());
+        BlockHitResult plotHit = new BlockHitResult(
+                hit.ship().getPlot().toPlot(hit.localHit()),
+                hit.face(),
+                plotPos,
+                false
+        );
+
+        ItemStack picked = state.getCloneItemStack(plotHit, mc.level, plotPos, player);
+        if (picked.isEmpty()) return;
+
+        Inventory inventory = player.getInventory();
+
+        if (player.getAbilities().instabuild) {
+            // Креатив: кладём предмет в выбранный слот хотбара и синхронизируем с сервером.
+            inventory.setPickedItem(picked);
+            mc.gameMode.handleCreativeModeItemAdd(
+                    player.getItemInHand(InteractionHand.MAIN_HAND),
+                    36 + inventory.selected
+            );
+            return;
+        }
+
+        // Выживание: ищем такой предмет в инвентаре.
+        int slot = inventory.findSlotMatchingItem(picked);
+        if (slot == -1) return;
+
+        if (Inventory.isHotbarSlot(slot)) {
+            inventory.selected = slot;
+        } else {
+            mc.gameMode.handlePickItem(slot);
+        }
+    }
     private static void sendBreak(ShipPicker.Hit hit) {
         PacketDistributor.sendToServer(new ShipBreakPayload(hit.ship().getId(), hit.pos()));
     }

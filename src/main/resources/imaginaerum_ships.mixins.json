@@ -5,16 +5,22 @@
   "compatibilityLevel": "JAVA_21",
   "mixins": [
     "ChunkSourceMixin",
+    "ContainerOpenersCounterMixin",
     "CropBlockMixin",
     "LevelChunkInvoker",
     "LevelChunkMixin",
     "LevelMixin",
     "LevelReaderMixin",
+    "PlayerShipReachMixin",
+    "ServerLevelBlockEventMixin",
     "ServerLevelMixin",
     "ShipEntityMovementMixin",
-    "ShipPlayerEdgeMixin"
+    "ShipPlayerEdgeMixin",
+    "fluid.FlowingFluidShipMixin",
+    "fluid.ServerLevelPlotTickMixin"
   ],
   "client": [
+    "LevelRendererLightMixin"
   ],
   "injectors": {
     "defaultRequire": 1

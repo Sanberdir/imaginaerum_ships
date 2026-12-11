@@ -23,6 +23,8 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.CropBlock;
 import net.minecraft.world.level.block.SoundType;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.material.Fluid;
+import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 
@@ -32,7 +34,7 @@ import net.neoforged.neoforge.network.handling.IPayloadContext;
 public final class ShipInteractionHandler {
 
     private ShipInteractionHandler() {}
-
+    private static final java.util.Map<java.util.UUID, Long> LAST_PLACE = new java.util.HashMap<>();
     // ------------------------------------------------------------------
     // Взаимодействие с кораблём
     // ------------------------------------------------------------------
@@ -51,7 +53,9 @@ public final class ShipInteractionHandler {
 
         if (!canBuild(player)) return;
         if (!inReach(player, ship, p.pos())) return;
-
+        long now = level.getGameTime();
+        Long last = LAST_PLACE.put(player.getUUID(), now);
+        if (last != null && last == now) return;
         InteractionHand hand = p.hand();
         ItemStack stack = player.getItemInHand(hand);
 
@@ -217,6 +221,11 @@ public final class ShipInteractionHandler {
                         placementPos
                 ));
             }
+            if (stack.getItem() instanceof net.minecraft.world.item.BucketItem bucket) {
+                InteractionResult r = useBucket(level, player, ship, hand, stack, bucket, hit);
+                if (r.consumesAction()) player.swing(hand, true);
+                return;
+            }
             if (stack.getItem() instanceof BlockItem blockItem
                     && blockItem.getBlock() instanceof CropBlock) {
 
@@ -256,11 +265,60 @@ public final class ShipInteractionHandler {
                         localPlacementPos,
                         placedState
                 );
+                for (var dir : net.minecraft.core.Direction.Plane.HORIZONTAL) {
+                    BlockPos p2 = placementPos.relative(dir);
+                    BlockState s2 = level.getBlockState(p2);
+                    if (s2.getBlock() instanceof net.minecraft.world.level.block.BedBlock) {
+                        System.out.println("[SHIP BED] local=" + ship.getPlot().toLocal(p2) + " state=" + s2
+                                + " be=" + level.getBlockEntity(p2));
+                    }
+                }
+                System.out.println("[SHIP BED] placed=" + placedState + " be=" + level.getBlockEntity(placementPos));
             }
 
         } finally {
             player.setYRot(originalYaw);
         }
+    }
+    private static InteractionResult useBucket(ServerLevel level, ServerPlayer player, ShipEntity ship,
+                                               InteractionHand hand, ItemStack stack,
+                                               net.minecraft.world.item.BucketItem bucket,
+                                               BlockHitResult hit) {
+        BlockPos clickedPos = hit.getBlockPos();
+        BlockState clicked = level.getBlockState(clickedPos);
+       Fluid content = bucket.content;
+
+        // Пустое ведро: забираем жидкость из waterlogged-блока (или из самого блока жидкости).
+        if (content == Fluids.EMPTY) {
+            if (clicked.getBlock() instanceof net.minecraft.world.level.block.BucketPickup pickup) {
+                ItemStack filled = pickup.pickupBlock(player, level, clickedPos, clicked);
+                if (filled.isEmpty()) return InteractionResult.FAIL;
+
+                Vec3 w = ship.plotToWorld(Vec3.atCenterOf(clickedPos));
+                pickup.getPickupSound(clicked).ifPresent(s ->
+                        level.playSound(null, w.x, w.y, w.z, s, SoundSource.BLOCKS, 1.0F, 1.0F));
+
+                player.awardStat(Stats.ITEM_USED.get(stack.getItem()));
+                player.setItemInHand(hand,
+                        net.minecraft.world.item.ItemUtils.createFilledResult(stack, player, filled));
+                return InteractionResult.CONSUME;
+            }
+            return InteractionResult.PASS;
+        }
+
+        // Полное ведро: выливаем как в ванили.
+        BlockPos target = clicked.getBlock() instanceof net.minecraft.world.level.block.LiquidBlockContainer
+                && content == net.minecraft.world.level.material.Fluids.WATER
+                ? clickedPos
+                : clickedPos.relative(hit.getDirection());
+
+        if (!ship.canHoldBlockAt(ship.getPlot().toLocal(target))) return InteractionResult.FAIL;
+        if (!bucket.emptyContents(player, level, target, hit)) return InteractionResult.FAIL;
+
+        player.awardStat(Stats.ITEM_USED.get(stack.getItem()));
+        player.setItemInHand(hand, net.minecraft.world.item.ItemUtils.createFilledResult(
+                stack, player, new ItemStack(net.minecraft.world.item.Items.BUCKET)));
+        return InteractionResult.CONSUME;
     }
     private static void playPlacementSound(
             ServerLevel level,

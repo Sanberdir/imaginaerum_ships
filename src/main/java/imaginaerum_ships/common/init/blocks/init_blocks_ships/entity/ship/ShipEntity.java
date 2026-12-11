@@ -407,7 +407,10 @@ public class ShipEntity extends Entity implements IEntityWithComplexSpawn {
     /** Клиент: применяет итоговое состояние блока, пришедшее с сервера (без соседских обновлений). */
     public void applyServerBlock(BlockPos local, BlockState state) {
         if (plot == null || !plot.canHold(local)) return;
-
+        if (state.getBlock() instanceof net.minecraft.world.level.block.BedBlock) {
+            System.out.println("[CLIENT BED] local=" + local + " state=" + state
+                    + " tick=" + tickCount);
+        }
         BlockPos plotPos = plot.toPlot(local);
         plot.ensureChunksAround(plotPos);
 
