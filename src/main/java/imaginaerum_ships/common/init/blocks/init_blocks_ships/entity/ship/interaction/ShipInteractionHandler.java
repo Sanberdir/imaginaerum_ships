@@ -99,7 +99,8 @@ public final class ShipInteractionHandler {
         // Поворачиваем взгляд относительно корабля на время взаимодействия.
         float originalYaw = player.getYRot();
         float localYaw = originalYaw - ship.getShipYaw();
-
+        BlockHitResult fluidHit = stack.getItem() instanceof net.minecraft.world.item.BucketItem
+                ? traceFluid(level, player, ship) : null;
         try {
             player.setYRot(localYaw);
 
@@ -152,7 +153,8 @@ public final class ShipInteractionHandler {
              * ItemStack.useOn запускает обычный путь использования предмета.
              * Для семян это приводит к BlockItem.place и штатной проверке
              * возможности установки растения.
-             */if (stack.getItem() instanceof net.minecraft.world.item.BlockItem blockItem) {
+             */
+            if (stack.getItem() instanceof net.minecraft.world.item.BlockItem blockItem) {
                 net.minecraft.world.item.context.BlockPlaceContext placeContext =
                         new net.minecraft.world.item.context.BlockPlaceContext(
                                 new UseOnContext(level, player, hand, stack, hit)
@@ -222,7 +224,7 @@ public final class ShipInteractionHandler {
                 ));
             }
             if (stack.getItem() instanceof net.minecraft.world.item.BucketItem bucket) {
-                InteractionResult r = useBucket(level, player, ship, hand, stack, bucket, hit);
+                InteractionResult r = useBucket(level, player, ship, hand, stack, bucket, hit, fluidHit);
                 if (r.consumesAction()) player.swing(hand, true);
                 return;
             }
@@ -280,16 +282,32 @@ public final class ShipInteractionHandler {
             player.setYRot(originalYaw);
         }
     }
+    private static BlockHitResult traceFluid(ServerLevel level, ServerPlayer player, ShipEntity ship) {
+        Vec3 eye = player.getEyePosition();
+        Vec3 end = eye.add(player.getViewVector(1.0F).scale(player.blockInteractionRange()));
+
+        return level.clip(new net.minecraft.world.level.ClipContext(
+                ship.worldToPlot(eye), ship.worldToPlot(end),
+                net.minecraft.world.level.ClipContext.Block.OUTLINE,
+                net.minecraft.world.level.ClipContext.Fluid.SOURCE_ONLY,
+                player));
+    }
     private static InteractionResult useBucket(ServerLevel level, ServerPlayer player, ShipEntity ship,
                                                InteractionHand hand, ItemStack stack,
                                                net.minecraft.world.item.BucketItem bucket,
-                                               BlockHitResult hit) {
+                                               BlockHitResult hit,
+                                               BlockHitResult fluidHit) {
         BlockPos clickedPos = hit.getBlockPos();
         BlockState clicked = level.getBlockState(clickedPos);
        Fluid content = bucket.content;
 
         // Пустое ведро: забираем жидкость из waterlogged-блока (или из самого блока жидкости).
         if (content == Fluids.EMPTY) {
+            if (fluidHit == null || fluidHit.getType() == net.minecraft.world.phys.HitResult.Type.MISS) {
+                return InteractionResult.PASS;
+            }
+            clickedPos = fluidHit.getBlockPos();
+            clicked = level.getBlockState(clickedPos);
             if (clicked.getBlock() instanceof net.minecraft.world.level.block.BucketPickup pickup) {
                 ItemStack filled = pickup.pickupBlock(player, level, clickedPos, clicked);
                 if (filled.isEmpty()) return InteractionResult.FAIL;

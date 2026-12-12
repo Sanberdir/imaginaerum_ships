@@ -203,29 +203,69 @@ public class ShipEntity extends Entity implements IEntityWithComplexSpawn {
         }
     }
 
-    /**
-     * Вызывается из {@link ShipPlotChunk}: блок в plot'е изменился.
-     * На сервере разошлёт изменение клиентам.
-     */
+    private final Map<BlockPos, BlockState> pendingSync = new LinkedHashMap<>();
+
+    private static boolean hasCollision(BlockState s) {
+        return !s.getCollisionShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO).isEmpty();
+    }
+
     public void onPlotBlockChanged(BlockPos local, BlockState state) {
         BlockPos key = local.immutable();
+        ShipBlock old = state.isAir() ? blocks.remove(key) : blocks.put(key, new ShipBlock(key, state, null));
+        BlockState oldState = old == null ? Blocks.AIR.defaultBlockState() : old.state();
 
-        if (state.isAir()) {
-            blocks.remove(key);
-        } else {
-            blocks.put(key, new ShipBlock(key, state, null));
-        }
-
-        collisionBoxes = null;
+        // Вода не имеет коллизии: кэш боксов сбрасываем, только если она есть у старого или нового блока.
+        if (hasCollision(oldState) || hasCollision(state)) collisionBoxes = null;
 
         if (bulkEditing) return;
 
-        recalculateBounds();
-        refreshDimensions();
-
-        if (!level().isClientSide) {
-            ShipInteractionHandler.broadcast(this, key, state);
+        // Границы пересчитываем, только если блок появился или исчез, а не поменял состояние.
+        if ((old == null) != state.isAir()) {
+            BlockPos oldMin = minBlock, oldMax = maxBlock;
+            updateBounds(key, state.isAir());
+            if (!oldMin.equals(minBlock) || !oldMax.equals(maxBlock)) refreshDimensions();
         }
+
+        // Много изменений одной клетки за тик шлём одним пакетом.
+        if (!level().isClientSide) pendingSync.put(key, state);
+    }
+
+    private void updateBounds(BlockPos key, boolean removed) {
+        blockCount = blocks.size();
+
+        if (blocks.isEmpty()) {
+            minBlock = BlockPos.ZERO;
+            maxBlock = BlockPos.ZERO;
+            return;
+        }
+
+        if (removed) {
+            boolean boundary = key.getX() <= minBlock.getX() || key.getX() >= maxBlock.getX()
+                    || key.getY() <= minBlock.getY() || key.getY() >= maxBlock.getY()
+                    || key.getZ() <= minBlock.getZ() || key.getZ() >= maxBlock.getZ();
+            if (boundary) recalculateBounds();
+            return;
+        }
+
+        if (blocks.size() == 1) {
+            minBlock = key;
+            maxBlock = key;
+            return;
+        }
+
+        minBlock = new BlockPos(Math.min(minBlock.getX(), key.getX()),
+                Math.min(minBlock.getY(), key.getY()), Math.min(minBlock.getZ(), key.getZ()));
+        maxBlock = new BlockPos(Math.max(maxBlock.getX(), key.getX()),
+                Math.max(maxBlock.getY(), key.getY()), Math.max(maxBlock.getZ(), key.getZ()));
+    }
+
+    private void flushSync() {
+        if (pendingSync.isEmpty()) return;
+
+        for (Map.Entry<BlockPos, BlockState> e : pendingSync.entrySet()) {
+            ShipInteractionHandler.broadcast(this, e.getKey(), e.getValue());
+        }
+        pendingSync.clear();
     }
 
     // ---------------------------------------------------------------- данные
@@ -517,6 +557,7 @@ public class ShipEntity extends Entity implements IEntityWithComplexSpawn {
         }
         tickBuoyancy();
         tickDripstones();
+        flushSync();
     }
 
     private int dripstoneTickCounter = 0;

@@ -49,13 +49,16 @@ public final class ShipPlotChunk extends LevelChunk {
         BlockState old = super.setBlockState(pos, state, isMoving);
 
         if (old != null) {
-            plot.onBlockChanged(pos, state);
-            imaginaerum$registerBlockEntityTicker(pos, state);
+            // onPlace мог заменить блок (лава + вода -> обсидиан),
+            // поэтому берём то, что реально лежит в чанке.
+            BlockState actual = getBlockState(pos);
+
+            plot.onBlockChanged(pos, actual);
+            imaginaerum$registerBlockEntityTicker(pos, actual);
         }
 
         return old;
     }
-
     /**
      * Если новый блок имеет Block Entity с тикером, создаём TickingBlockEntity
      * и добавляем в Level.blockEntityTickers (через pendingBlockEntityTickers,

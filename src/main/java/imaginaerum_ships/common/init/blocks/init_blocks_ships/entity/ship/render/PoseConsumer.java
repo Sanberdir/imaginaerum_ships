@@ -11,6 +11,8 @@ public record PoseConsumer(VertexConsumer inner, PoseStack.Pose pose) implements
     public VertexConsumer addVertex(float x, float y, float z) {
         Vector3f v = pose.pose().transformPosition(x, y, z, new Vector3f());
         inner.addVertex(v.x, v.y, v.z);
+        // Слои для сущностей требуют overlay, а LiquidBlockRenderer его не пишет.
+        inner.setOverlay(net.minecraft.client.renderer.texture.OverlayTexture.NO_OVERLAY);
         return this;
     }
 

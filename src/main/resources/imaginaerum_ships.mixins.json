@@ -16,11 +16,14 @@
     "ServerLevelMixin",
     "ShipEntityMovementMixin",
     "ShipPlayerEdgeMixin",
+    "fluid.EntityShipEyeFluidMixin",
+    "fluid.EntityShipFluidMixin",
     "fluid.FlowingFluidShipMixin",
     "fluid.ServerLevelPlotTickMixin"
   ],
   "client": [
-    "LevelRendererLightMixin"
+    "LevelRendererLightMixin",
+    "fluid.CameraShipFogMixin"
   ],
   "injectors": {
     "defaultRequire": 1

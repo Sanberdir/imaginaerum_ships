@@ -49,6 +49,7 @@ public class ShipRenderer extends EntityRenderer<ShipEntity> {
         pose.mulPose(Axis.YP.rotationDegrees(-shipYaw));
         pose.translate(-ship.getPivot().x, -ship.getPivot().y, -ship.getPivot().z);
 
+        // Проход 1: блоки с моделью, block entity и трещины.
         for (ShipEntity.ShipBlock block : ship.getBlocks()) {
             if (block.state().isAir()) continue;
 
@@ -57,15 +58,13 @@ public class ShipRenderer extends EntityRenderer<ShipEntity> {
             BlockPos p = block.pos();
             pose.translate(p.getX(), p.getY(), p.getZ());
 
-            net.minecraft.world.level.block.RenderShape shape = block.state().getRenderShape();
-
-// Блоки с обычной моделью. ENTITYBLOCK_ANIMATED (кровать, сундук...) здесь не рисуем,
-// иначе ваниль выводит предмет целиком для каждой половины.
-            if (shape == net.minecraft.world.level.block.RenderShape.MODEL) {
+            // ENTITYBLOCK_ANIMATED (кровать, сундук...) здесь не рисуем,
+            // иначе ваниль выводит предмет целиком для каждой половины.
+            if (block.state().getRenderShape() == net.minecraft.world.level.block.RenderShape.MODEL) {
                 renderTinted(ship, block.state(), p, pose, buffers, light);
             }
 
-// Блок-сущность (кровать, сундук, табличка, голова, баннер...)
+            // Блок-сущность (кровать, сундук, табличка, голова, баннер...)
             BlockEntity be = ship.getShipBlockEntity(p);
             if (be != null) {
                 @SuppressWarnings({"unchecked", "rawtypes"})
@@ -76,12 +75,23 @@ public class ShipRenderer extends EntityRenderer<ShipEntity> {
                     renderer.render(be, partialTick, pose, buffers, light, OverlayTexture.NO_OVERLAY);
                 }
             }
-            FluidState fluid = block.state().getFluidState();
-            if (!fluid.isEmpty()) {
-                renderFluid(ship, block.state(), fluid, p, pose, buffers);
-            }
+
             ShipMiningRender.renderCrack(ship, p, pose, buffers);
 
+            pose.popPose();
+        }
+
+        // Проход 2: жидкости. Вода пишет глубину в слое translucent,
+        // поэтому её рисуем после всех блоков, иначе она закрывает всё, что за ней.
+        for (ShipEntity.ShipBlock block : ship.getBlocks()) {
+            FluidState fluid = block.state().getFluidState();
+            if (fluid.isEmpty()) continue;
+
+            BlockPos p = block.pos();
+
+            pose.pushPose();
+            pose.translate(p.getX(), p.getY(), p.getZ());
+            renderFluid(ship, block.state(), fluid, p, pose, buffers);
             pose.popPose();
         }
 
@@ -122,7 +132,10 @@ public class ShipRenderer extends EntityRenderer<ShipEntity> {
     private void renderFluid(ShipEntity ship, BlockState state, FluidState fluid,
                              BlockPos local, PoseStack pose, MultiBufferSource buffers) {
         BlockPos plotPos = ship.toPlotPos(local);
-        VertexConsumer base = buffers.getBuffer(ItemBlockRenderTypes.getRenderLayer(fluid));
+
+        RenderType layer = RenderTypeHelper.getEntityRenderType(
+                ItemBlockRenderTypes.getRenderLayer(fluid), false);
+        VertexConsumer base = buffers.getBuffer(layer);
 
         pose.pushPose();
         // LiquidBlockRenderer кладёт вершины в координаты секции (pos & 15), убираем этот сдвиг.
