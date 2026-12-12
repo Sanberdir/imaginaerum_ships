@@ -4,16 +4,16 @@
   "package": "imaginaerum_ships.mixin",
   "compatibilityLevel": "JAVA_21",
   "mixins": [
-    "ChunkSourceMixin",
+    "level.ChunkSourceMixin",
     "ContainerOpenersCounterMixin",
     "CropBlockMixin",
-    "LevelChunkInvoker",
-    "LevelChunkMixin",
-    "LevelMixin",
-    "LevelReaderMixin",
+    "level.LevelChunkInvoker",
+    "level.LevelChunkMixin",
+    "level.LevelMixin",
+    "level.LevelReaderMixin",
     "PlayerShipReachMixin",
-    "ServerLevelBlockEventMixin",
-    "ServerLevelMixin",
+    "level.ServerLevelBlockEventMixin",
+    "level.ServerLevelMixin",
     "ShipEntityMovementMixin",
     "ShipPlayerEdgeMixin",
     "fluid.EntityShipEyeFluidMixin",
@@ -22,7 +22,7 @@
     "fluid.ServerLevelPlotTickMixin"
   ],
   "client": [
-    "LevelRendererLightMixin",
+    "level.LevelRendererLightMixin",
     "fluid.CameraShipFogMixin"
   ],
   "injectors": {

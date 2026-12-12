@@ -1,6 +1,5 @@
-package imaginaerum_ships.mixin;
+package imaginaerum_ships.mixin.level;
 
-import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.ShipEntity;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.plot.ShipPlotManager;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.core.BlockPos;
