@@ -22,6 +22,9 @@
     "level.ServerLevelBlockEventMixin",
     "level.ServerLevelMixin",
     "level.ServerLevelParticleMixin",
+    "projectile.AbstractArrowMixin",
+    "projectile.BlockGetterMixin",
+    "projectile.ClipContextAccessor",
     "server.PlayerListBroadcastMixin",
     "server.ServerLevelMixin"
   ],
