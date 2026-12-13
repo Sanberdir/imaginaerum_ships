@@ -6,7 +6,9 @@ import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.plot.S
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.plot.ShipPlotChunk;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.plot.ShipPlotManager;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.shipyard.ShipyardStructure;
+import it.unimi.dsi.fastutil.longs.Long2ByteOpenHashMap;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NbtOps;
@@ -60,7 +62,10 @@ public class ShipEntity extends Entity implements IEntityWithComplexSpawn {
     private static final double MAX_VERTICAL_ACCELERATION = 0.08;
     private static final double HORIZONTAL_DAMPING = 0.90;
     private static final double MIN_WATER_COVERAGE = 0.25;
-
+    /** Блочный свет корабля в локальных координатах (ключ — BlockPos.asLong()). */
+    private final Long2ByteOpenHashMap blockLight = new Long2ByteOpenHashMap();
+    private boolean lightDirty = true;
+    private static final Direction[] DIRECTIONS = Direction.values();
     /** Индекс блоков в локальных координатах (blockEntityData здесь всегда null). */
     private final Map<BlockPos, ShipBlock> blocks = new LinkedHashMap<>();
     private List<AABB> collisionBoxes;          // кэш, в локальных координатах
@@ -213,7 +218,10 @@ public class ShipEntity extends Entity implements IEntityWithComplexSpawn {
         BlockPos key = local.immutable();
         ShipBlock old = state.isAir() ? blocks.remove(key) : blocks.put(key, new ShipBlock(key, state, null));
         BlockState oldState = old == null ? Blocks.AIR.defaultBlockState() : old.state();
-
+        if (oldState.getLightEmission() != state.getLightEmission()
+                || lightBlock(oldState) != lightBlock(state)) {
+            lightDirty = true;
+        }
         // Вода не имеет коллизии: кэш боксов сбрасываем, только если она есть у старого или нового блока.
         if (hasCollision(oldState) || hasCollision(state)) collisionBoxes = null;
 
@@ -264,6 +272,7 @@ public class ShipEntity extends Entity implements IEntityWithComplexSpawn {
 
         for (Map.Entry<BlockPos, BlockState> e : pendingSync.entrySet()) {
             ShipInteractionHandler.broadcast(this, e.getKey(), e.getValue());
+
         }
         pendingSync.clear();
     }
@@ -447,10 +456,7 @@ public class ShipEntity extends Entity implements IEntityWithComplexSpawn {
     /** Клиент: применяет итоговое состояние блока, пришедшее с сервера (без соседских обновлений). */
     public void applyServerBlock(BlockPos local, BlockState state) {
         if (plot == null || !plot.canHold(local)) return;
-        if (state.getBlock() instanceof net.minecraft.world.level.block.BedBlock) {
-            System.out.println("[CLIENT BED] local=" + local + " state=" + state
-                    + " tick=" + tickCount);
-        }
+
         BlockPos plotPos = plot.toPlot(local);
         plot.ensureChunksAround(plotPos);
 
@@ -706,9 +712,63 @@ public class ShipEntity extends Entity implements IEntityWithComplexSpawn {
             tag.putInt("plotOffsetZ", plot.getOffsetZ());
         }
     }
+    private static int lightBlock(BlockState s) {
+        return s.isAir() ? 0 : s.getLightBlock(EmptyBlockGetter.INSTANCE, BlockPos.ZERO);
+    }
 
+    /** Уровень блочного света (0..15) для рендера блока: максимум по самой клетке и соседям. */
+    public int getShipBlockLight(BlockPos local) {
+        if (lightDirty) recomputeLight();
+        if (blockLight.isEmpty()) return 0;
+
+        int max = blockLight.get(local.asLong());
+        BlockPos.MutableBlockPos m = new BlockPos.MutableBlockPos();
+        for (Direction d : DIRECTIONS) {
+            max = Math.max(max, blockLight.get(m.setWithOffset(local, d).asLong()));
+        }
+        return max;
+    }
+
+    private void recomputeLight() {
+        lightDirty = false;
+        blockLight.clear();
+
+        ArrayDeque<Long> queue = new ArrayDeque<>();
+        for (ShipBlock b : blocks.values()) {
+            int emission = b.state().getLightEmission();
+            if (emission > 0) {
+                long key = b.pos().asLong();
+                blockLight.put(key, (byte) emission);
+                queue.add(key);
+            }
+        }
+
+        BlockPos.MutableBlockPos n = new BlockPos.MutableBlockPos();
+        while (!queue.isEmpty()) {
+            long cur = queue.poll();
+            int level = blockLight.get(cur);
+            if (level <= 1) continue;
+
+            for (Direction d : DIRECTIONS) {
+                n.set(BlockPos.getX(cur) + d.getStepX(),
+                        BlockPos.getY(cur) + d.getStepY(),
+                        BlockPos.getZ(cur) + d.getStepZ());
+
+                ShipBlock neighbor = blocks.get(n);
+                int opacity = neighbor == null ? 0 : lightBlock(neighbor.state());
+                int next = level - Math.max(1, opacity);
+
+                long key = n.asLong();
+                if (next > blockLight.get(key)) {
+                    blockLight.put(key, (byte) next);
+                    queue.add(key);
+                }
+            }
+        }
+    }
     @Override
     protected void readAdditionalSaveData(CompoundTag tag) {
+        lightDirty = true;
         detachPlot();
         blocks.clear();
         collisionBoxes = null;

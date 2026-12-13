@@ -9,10 +9,7 @@ import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.ShipEn
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.ShipSelectionRenderer;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.breaking.ShipMiningRender;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.ItemBlockRenderTypes;
-import net.minecraft.client.renderer.LevelRenderer;
-import net.minecraft.client.renderer.MultiBufferSource;
-import net.minecraft.client.renderer.RenderType;
+import net.minecraft.client.renderer.*;
 import net.minecraft.client.renderer.block.BlockRenderDispatcher;
 import net.minecraft.client.renderer.entity.EntityRenderer;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
@@ -56,12 +53,13 @@ public class ShipRenderer extends EntityRenderer<ShipEntity> {
             pose.pushPose();
 
             BlockPos p = block.pos();
+            int blockLight = combineLight(ship, p, light);
             pose.translate(p.getX(), p.getY(), p.getZ());
 
             // ENTITYBLOCK_ANIMATED (кровать, сундук...) здесь не рисуем,
             // иначе ваниль выводит предмет целиком для каждой половины.
             if (block.state().getRenderShape() == net.minecraft.world.level.block.RenderShape.MODEL) {
-                renderTinted(ship, block.state(), p, pose, buffers, light);
+                renderTinted(ship, block.state(), p, pose, buffers, blockLight);
             }
 
             // Блок-сущность (кровать, сундук, табличка, голова, баннер...)
@@ -72,7 +70,7 @@ public class ShipRenderer extends EntityRenderer<ShipEntity> {
                         Minecraft.getInstance().getBlockEntityRenderDispatcher().getRenderer(be);
 
                 if (renderer != null) {
-                    renderer.render(be, partialTick, pose, buffers, light, OverlayTexture.NO_OVERLAY);
+                    renderer.render(be, partialTick, pose, buffers, blockLight, OverlayTexture.NO_OVERLAY);
                 }
             }
 
@@ -91,7 +89,7 @@ public class ShipRenderer extends EntityRenderer<ShipEntity> {
 
             pose.pushPose();
             pose.translate(p.getX(), p.getY(), p.getZ());
-            renderFluid(ship, block.state(), fluid, p, pose, buffers);
+            renderFluid(ship, block.state(), fluid, p, pose, buffers, combineLight(ship, p, light));
             pose.popPose();
         }
 
@@ -130,7 +128,7 @@ public class ShipRenderer extends EntityRenderer<ShipEntity> {
         super.render(ship, entityYaw, partialTick, pose, buffers, light);
     }
     private void renderFluid(ShipEntity ship, BlockState state, FluidState fluid,
-                             BlockPos local, PoseStack pose, MultiBufferSource buffers) {
+                             BlockPos local, PoseStack pose, MultiBufferSource buffers, int light) {
         BlockPos plotPos = ship.toPlotPos(local);
 
         RenderType layer = RenderTypeHelper.getEntityRenderType(
@@ -143,9 +141,14 @@ public class ShipRenderer extends EntityRenderer<ShipEntity> {
 
         blockRenderer.renderLiquid(
                 plotPos, Minecraft.getInstance().level,
-                new PoseConsumer(base, pose.last()), state, fluid);
+                new PoseConsumer(base, pose.last(), light), state, fluid);
 
         pose.popPose();
+    }
+    private static int combineLight(ShipEntity ship, BlockPos local, int worldLight) {
+        int shipBlock = ship.getShipBlockLight(local);
+        if (shipBlock <= LightTexture.block(worldLight)) return worldLight;
+        return LightTexture.pack(shipBlock, LightTexture.sky(worldLight));
     }
     private void renderTinted(ShipEntity ship, BlockState state, BlockPos local,
                               PoseStack pose, MultiBufferSource buffers, int light) {

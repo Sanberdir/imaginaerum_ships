@@ -13,7 +13,9 @@ import net.minecraft.tags.BlockTags;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.ItemInteractionResult;
+import net.minecraft.world.item.AxeItem;
 import net.minecraft.world.item.BlockItem;
+import net.minecraft.world.item.HoneycombItem;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.item.context.UseOnContext;
@@ -77,16 +79,7 @@ public final class ShipInteractionHandler {
          * Level.getBlockState обращается к plot-чанку через существующие Mixin.
          */
         BlockState clicked = level.getBlockState(plotPos);
-        System.out.println(
-                "[SHIP PLACE] " +
-                        "localPos=" + p.pos() +
-                        " plotPos=" + plotPos +
-                        " face=" + p.face() +
-                        " localHit=" + p.hit() +
-                        " plotHit=" + plotHit +
-                        " clicked=" + clicked +
-                        " item=" + stack
-        );
+
         if (clicked.isAir()) return;
 
         boolean holdingSomething =
@@ -106,9 +99,7 @@ public final class ShipInteractionHandler {
 
             if (!skipBlockUse) {
 
-                /*
-                 * Сначала штатное взаимодействие предмета с блоком.
-                 */
+
                 ItemInteractionResult itemResult = clicked.useItemOn(
                         stack,
                         level,
@@ -166,62 +157,7 @@ public final class ShipInteractionHandler {
                     placementPos = placementPos.relative(placeContext.getClickedFace());
                 }
 
-                BlockState placementState = blockItem.getBlock().defaultBlockState();
-                BlockState belowState = level.getBlockState(placementPos.below());
 
-                System.out.println("[SHIP SEED DEBUG] below=" + belowState);
-                System.out.println("[SHIP SEED DEBUG] isFarmland="
-                        + belowState.is(Blocks.FARMLAND));
-                System.out.println("[SHIP SEED DEBUG] isDirtTag="
-                        + belowState.is(BlockTags.DIRT));
-                System.out.println("[SHIP SEED DEBUG] sameFarmlandBlock="
-                        + (belowState.getBlock() == Blocks.FARMLAND));
-                System.out.println("[SHIP SEED DEBUG] worldBorder="
-                        + level.getWorldBorder().isWithinBounds(placementPos));
-                System.out.println("[SHIP SEED DEBUG] buildHeight="
-                        + level.isOutsideBuildHeight(placementPos));
-                BlockPos belowPos = placementPos.below();
-
-                var chunk = level.getChunk(
-                        placementPos.getX() >> 4,
-                        placementPos.getZ() >> 4
-                );
-
-                System.out.println("[SHIP SEED DEBUG] chunkClass="
-                        + chunk.getClass().getName());
-
-                System.out.println("[SHIP SEED DEBUG] chunkBelow="
-                        + chunk.getBlockState(belowPos));
-
-                System.out.println("[SHIP SEED DEBUG] levelBelow="
-                        + level.getBlockState(belowPos));
-
-                System.out.println("[SHIP SEED DEBUG] sameChunkAndLevel="
-                        + chunk.getBlockState(belowPos).equals(level.getBlockState(belowPos)));
-
-                System.out.println("[SHIP SEED DEBUG] farmlandSturdyUp="
-                        + belowState.isFaceSturdy(
-                        level,
-                        belowPos,
-                        net.minecraft.core.Direction.UP
-                ));
-
-                System.out.println("[SHIP SEED DEBUG] wheatCanSurvive="
-                        + Blocks.WHEAT.defaultBlockState().canSurvive(level, placementPos));
-                System.out.println("[SHIP SEED DEBUG] farmlandDefaultIsDirt="
-                        + Blocks.FARMLAND.defaultBlockState().is(BlockTags.DIRT));
-
-                System.out.println("[SHIP SEED DEBUG] farmlandDefault="
-                        + Blocks.FARMLAND.defaultBlockState());
-
-                System.out.println("[SHIP SEED DEBUG] wheatClass="
-                        + Blocks.WHEAT.getClass().getName());
-
-                System.out.println("[SHIP SEED DEBUG] wheatCanSurviveAt="
-                        + Blocks.WHEAT.defaultBlockState().canSurvive(
-                        level,
-                        placementPos
-                ));
             }
             if (stack.getItem() instanceof net.minecraft.world.item.BucketItem bucket) {
                 InteractionResult r = useBucket(level, player, ship, hand, stack, bucket, hit, fluidHit);
@@ -267,15 +203,7 @@ public final class ShipInteractionHandler {
                         localPlacementPos,
                         placedState
                 );
-                for (var dir : net.minecraft.core.Direction.Plane.HORIZONTAL) {
-                    BlockPos p2 = placementPos.relative(dir);
-                    BlockState s2 = level.getBlockState(p2);
-                    if (s2.getBlock() instanceof net.minecraft.world.level.block.BedBlock) {
-                        System.out.println("[SHIP BED] local=" + ship.getPlot().toLocal(p2) + " state=" + s2
-                                + " be=" + level.getBlockEntity(p2));
-                    }
-                }
-                System.out.println("[SHIP BED] placed=" + placedState + " be=" + level.getBlockEntity(placementPos));
+
             }
 
         } finally {
@@ -447,6 +375,7 @@ public final class ShipInteractionHandler {
             BlockPos pos,
             BlockState state
     ) {
+
         PacketDistributor.sendToPlayersTrackingEntity(
                 ship,
                 new ShipBlockUpdatePayload(ship.getId(), pos, state)
