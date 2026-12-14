@@ -3,7 +3,14 @@ package imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.plot;
 import imaginaerum_ships.ImaginaerumShips;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.tags.FluidTags;
 import net.minecraft.world.level.GameRules;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.CropBlock;
+import net.minecraft.world.level.block.GrassBlock;
+import net.minecraft.world.level.block.SaplingBlock;
+import net.minecraft.world.level.block.SnowLayerBlock;
+import net.minecraft.world.level.block.SnowyDirtBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -11,14 +18,17 @@ import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.tick.LevelTickEvent;
 
 /**
- * Вручную тикает плот-чанки кораблей, потому что они не зарегистрированы
- * в ChunkMap и ServerLevel их игнорирует.
+ * Вручную тикает plot-чанки кораблей (ServerLevel их игнорирует).
  *
- * randomTick: рост растений, таяние льда и т.п.
- * blockTicks: запланированные тики редстоуна (повторители, наблюдатели, etc.)
+ * Культуры и саженцы растут БЕЗ проверки света: каждый случайный тик
+ * двигает их на одну стадию (с шансом GROW_CHANCE). Трава распространяется
+ * на соседнюю землю и превращается в землю, если сверху сплошной блок. Остальные блоки тикаются как в ваниле.
  */
 @EventBusSubscriber(modid = ImaginaerumShips.MOD_ID)
 public final class ShipPlotTickHandler {
+
+    /** Шанс роста на каждый случайный тик растения: 1.0 = всегда, 0.25 = медленнее. */
+    private static final float GROW_CHANCE = 1.0F;
 
     private ShipPlotTickHandler() {}
 
@@ -26,27 +36,19 @@ public final class ShipPlotTickHandler {
     public static void onLevelTick(LevelTickEvent.Post event) {
         if (!(event.getLevel() instanceof ServerLevel level)) return;
 
-        // Получаем менеджер плотов для этого уровня
-        ShipPlotManager manager = ShipPlotManager.get(level);
         int randomTickSpeed = level.getGameRules().getInt(GameRules.RULE_RANDOMTICKING);
+        if (randomTickSpeed <= 0) return;
+
+        ShipPlotManager manager = ShipPlotManager.get(level);
 
         for (ShipPlot plot : manager.getAllPlots()) {
             for (ShipPlotChunk chunk : plot.getAllChunks()) {
-
-                // 2. Случайные тики (растения)
-                if (randomTickSpeed > 0) {
-                    tickRandomBlocks(level, chunk, randomTickSpeed);
-                }
+                tickRandomBlocks(level, plot, chunk, randomTickSpeed);
             }
         }
     }
 
-    /**
-     * Копия логики ServerLevel.tickChunk для случайных тиков.
-     * ServerLevel.tickChunk приватный и работает только с чанками из tickingChunks,
-     * поэтому для плотов вызываем напрямую.
-     */
-    private static void tickRandomBlocks(ServerLevel level, ShipPlotChunk chunk, int randomTickSpeed) {
+    private static void tickRandomBlocks(ServerLevel level, ShipPlot plot, ShipPlotChunk chunk, int randomTickSpeed) {
         LevelChunkSection[] sections = chunk.getSections();
         int minSection = level.getMinSection();
 
@@ -59,7 +61,6 @@ public final class ShipPlotTickHandler {
             int offsetY = (sectionIndex + minSection) << 4;
 
             for (int i = 0; i < randomTickSpeed; i++) {
-                // Тот же алгоритм выбора позиции, что и в ваниле
                 int x = level.random.nextInt(16);
                 int y = level.random.nextInt(16);
                 int z = level.random.nextInt(16);
@@ -67,10 +68,87 @@ public final class ShipPlotTickHandler {
                 BlockPos pos = new BlockPos(offsetX + x, offsetY + y, offsetZ + z);
                 BlockState state = chunk.getBlockState(pos);
 
-                if (state.isRandomlyTicking()) {
-                    state.randomTick(level, pos, level.random);
-                }
+                if (!state.isRandomlyTicking()) continue;
+
+                if (growPlant(level, plot, pos, state)) continue;
+
+                state.randomTick(level, pos, level.random);
             }
+        }
+    }
+
+    /** @return true, если блок — растение и обработан здесь (ванильный randomTick не нужен). */
+    private static boolean growPlant(ServerLevel level, ShipPlot plot, BlockPos pos, BlockState state) {
+        // Пшеница, морковь, картофель, свёкла.
+        if (state.getBlock() instanceof CropBlock crop) {
+            if (!crop.isMaxAge(state) && level.random.nextFloat() < GROW_CHANCE) {
+                level.setBlock(pos, crop.getStateForAge(crop.getAge(state) + 1), 2);
+            }
+            return true;
+        }
+
+        // Саженцы: сначала стадия, потом дерево.
+        if (state.getBlock() instanceof SaplingBlock sapling) {
+            if (level.random.nextFloat() < GROW_CHANCE) {
+                // Чанки вокруг должны существовать, иначе крона дерева обрежется.
+                for (int dx = -8; dx <= 8; dx += 8) {
+                    for (int dz = -8; dz <= 8; dz += 8) {
+                        plot.ensureChunksAround(pos.offset(dx, 0, dz));
+                    }
+                }
+                sapling.advanceTree(level, pos, state, level.random);
+            }
+            return true;
+        }
+
+        // Трава: зарастает соседняя земля.
+        if (state.getBlock() instanceof GrassBlock grass) {
+            if (isCovered(level, pos)) {
+                // Сверху сплошной блок или вода: трава умирает, как в ваниле.
+                level.setBlock(pos, Blocks.DIRT.defaultBlockState(), 3);
+            } else {
+                spreadGrass(level, pos, grass);
+            }
+            return true;
+        }
+
+        return false;
+    }
+
+    /**
+     * Накрыт ли блок травы/земли сверху: непрозрачный блок или полная вода.
+     * Растения, заборы, плиты, ковры и слой снега траву не убивают (как в ваниле).
+     */
+    private static boolean isCovered(ServerLevel level, BlockPos pos) {
+        BlockPos above = pos.above();
+        BlockState aboveState = level.getBlockState(above);
+
+        if (aboveState.is(Blocks.SNOW) && aboveState.getValue(SnowLayerBlock.LAYERS) == 1) return false;
+        if (aboveState.getFluidState().getAmount() == 8) return true;
+
+        return aboveState.getLightBlock(level, above) >= 15;
+    }
+
+    /**
+     * Как в ваниле (4 попытки, область 3x5x3), но без проверки света.
+     * Земля не зарастает, если над ней сплошной блок или вода.
+     */
+    private static void spreadGrass(ServerLevel level, BlockPos pos, GrassBlock grass) {
+        for (int i = 0; i < 4; i++) {
+            BlockPos target = pos.offset(
+                    level.random.nextInt(3) - 1,
+                    level.random.nextInt(5) - 3,
+                    level.random.nextInt(3) - 1);
+
+            if (!level.getBlockState(target).is(Blocks.DIRT)) continue;
+
+            if (isCovered(level, target)) continue;
+            if (level.getFluidState(target.above()).is(FluidTags.WATER)) continue;
+
+            level.setBlock(target,
+                    grass.defaultBlockState().setValue(SnowyDirtBlock.SNOWY,
+                            level.getBlockState(target.above()).is(Blocks.SNOW)),
+                    3);
         }
     }
 }

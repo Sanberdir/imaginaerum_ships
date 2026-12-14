@@ -1,10 +1,7 @@
 package imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship;
 
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.interaction.ShipInteractionHandler;
-import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.plot.ShipPlot;
-import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.plot.ShipPlotAllocator;
-import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.plot.ShipPlotChunk;
-import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.plot.ShipPlotManager;
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.plot.*;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.shipyard.ShipyardStructure;
 import it.unimi.dsi.fastutil.longs.Long2ByteOpenHashMap;
 import net.minecraft.core.BlockPos;
@@ -69,7 +66,7 @@ public class ShipEntity extends Entity implements IEntityWithComplexSpawn {
     /** Индекс блоков в локальных координатах (blockEntityData здесь всегда null). */
     private final Map<BlockPos, ShipBlock> blocks = new LinkedHashMap<>();
     private List<AABB> collisionBoxes;          // кэш, в локальных координатах
-
+    private final ShipSkyLight skyLight = new ShipSkyLight();
     private ShipPlot plot;
     private boolean bulkEditing;
 
@@ -222,6 +219,7 @@ public class ShipEntity extends Entity implements IEntityWithComplexSpawn {
                 || lightBlock(oldState) != lightBlock(state)) {
             lightDirty = true;
         }
+        if (lightBlock(oldState) != lightBlock(state)) skyLight.markDirty();
         // Вода не имеет коллизии: кэш боксов сбрасываем, только если она есть у старого или нового блока.
         if (hasCollision(oldState) || hasCollision(state)) collisionBoxes = null;
 
@@ -229,6 +227,7 @@ public class ShipEntity extends Entity implements IEntityWithComplexSpawn {
 
         // Границы пересчитываем, только если блок появился или исчез, а не поменял состояние.
         if ((old == null) != state.isAir()) {
+            skyLight.markDirty();
             BlockPos oldMin = minBlock, oldMax = maxBlock;
             updateBounds(key, state.isAir());
             if (!oldMin.equals(minBlock) || !oldMax.equals(maxBlock)) refreshDimensions();
@@ -395,6 +394,7 @@ public class ShipEntity extends Entity implements IEntityWithComplexSpawn {
 
     /** Границы и счётчик по индексу. Pivot здесь не трогается (он фиксируется при создании). */
     private void recalculateBounds() {
+        skyLight.markDirty();
         blockCount = blocks.size();
         collisionBoxes = null;
 
@@ -715,7 +715,15 @@ public class ShipEntity extends Entity implements IEntityWithComplexSpawn {
     private static int lightBlock(BlockState s) {
         return s.isAir() ? 0 : s.getLightBlock(EmptyBlockGetter.INSTANCE, BlockPos.ZERO);
     }
+    // публичные геттеры (рядом с getShipBlockLight)
+    public int getShipBlockLightExact(BlockPos local) {
+        if (lightDirty) recomputeLight();
+        return blockLight.get(local.asLong());
+    }
 
+    public int getShipSkyLight(BlockPos local) {
+        return skyLight.get(local, blocks, minBlock, maxBlock);
+    }
     /** Уровень блочного света (0..15) для рендера блока: максимум по самой клетке и соседям. */
     public int getShipBlockLight(BlockPos local) {
         if (lightDirty) recomputeLight();
