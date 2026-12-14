@@ -53,17 +53,14 @@ public abstract class ServerLevelMixin {
                 .map(key -> key.location().toString())
                 .orElse("unknown");
 
-        System.out.println("[SHIP SOUND] Called: " + soundId
-                + " at " + x + " " + y + " " + z);
+
 
         Vec3 worldPos = ShipPlotManager.plotToWorld(level, x, y, z);
 
         if (worldPos == null) {
-            System.out.println("[SHIP SOUND] ERROR: plotToWorld returned null!");
             return;
         }
 
-        System.out.println("[SHIP SOUND] Redirected to: " + worldPos);
 
         level.getServer().getPlayerList().broadcast(
                 player,

@@ -35,7 +35,6 @@ public abstract class LevelLightEngineMixin {
                                                CallbackInfoReturnable<Integer> cir) {
         if (!imaginaerum$alive) {
             imaginaerum$alive = true;
-            System.out.println("[ShipLight] LevelLightEngine hook is ALIVE");
         }
 
         if (!ShipPlotManager.inRegion(pos.getX() >> 4, pos.getZ() >> 4)) return;
@@ -49,8 +48,7 @@ public abstract class LevelLightEngineMixin {
 
         if (!imaginaerum$plotHit) {
             imaginaerum$plotHit = true;
-            System.out.println("[ShipLight] first plot query " + pos + " sky=" + sky
-                    + " block=" + block + " amount=" + amount + " -> " + result);
+
         }
 
         cir.setReturnValue(result);

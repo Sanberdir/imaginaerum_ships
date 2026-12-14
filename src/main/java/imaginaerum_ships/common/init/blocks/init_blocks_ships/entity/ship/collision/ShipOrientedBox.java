@@ -62,14 +62,14 @@ public final class ShipOrientedBox {
                 (localBounds.minZ + localBounds.maxZ) * 0.5
         );
 
-        Vec3 worldCenter = ship.localToWorld(localCenter);
+        Vec3 worldCenter = ship.localToWorldPhysics(localCenter);
 
         return new ShipOrientedBox(
                 worldCenter,
                 localBounds.getXsize() * 0.5,
                 localBounds.getYsize() * 0.5,
                 localBounds.getZsize() * 0.5,
-                ship.getShipYaw()
+                ship.getShipPhysicsYaw()
         );
     }
 

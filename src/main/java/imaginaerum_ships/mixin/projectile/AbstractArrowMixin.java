@@ -158,14 +158,7 @@ public abstract class AbstractArrowMixin extends Entity {
 
         imaginaerum$localPitch = getXRot();
 
-        System.out.println(
-                "[ARROW SHIP SNAP] id=" + getId()
-                        + " hit=" + hit.getLocation()
-                        + " old=" + imaginaerum$positionBeforeShipHit
-                        + " corrected=" + correctedPosition
-                        + " local=" + imaginaerum$localPosition
-                        + " inGround=" + inGround
-        );
+
 
         imaginaerum$positionBeforeShipHit = null;
     }
@@ -277,14 +270,7 @@ public abstract class AbstractArrowMixin extends Entity {
     ) {
         if (level().isClientSide) return;
 
-        System.out.println(
-                "[ARROW HIT] id=" + getId()
-                        + " position=" + position()
-                        + " hitLocation=" + hit.getLocation()
-                        + " block=" + hit.getBlockPos()
-                        + " inGround=" + inGround
-                        + " state=" + level().getBlockState(hit.getBlockPos())
-        );
+
     }
     @Inject(
             method = "onHitBlock",
@@ -296,12 +282,7 @@ public abstract class AbstractArrowMixin extends Entity {
     ) {
         if (level().isClientSide) return;
 
-        System.out.println(
-                "[ARROW HIT END] id=" + getId()
-                        + " position=" + position()
-                        + " inGround=" + inGround
-                        + " velocity=" + getDeltaMovement()
-        );
+
     }
     // ------------------------------------------------------------
     // 3. Следим за кораблём

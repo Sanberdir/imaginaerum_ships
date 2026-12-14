@@ -4,6 +4,7 @@ import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.ShipEn
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.ShipRegistry;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.plot.ShipPlot;
 import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
@@ -40,7 +41,8 @@ public final class ShipCollision {
 
     private static final class TrackingState {
         int shipId;
-
+        double animationDistance;
+        int animationTick = Integer.MIN_VALUE;
         // Точка ног сущности в локальной системе корабля.
         Vec3 localPosition;
 
@@ -109,8 +111,10 @@ public final class ShipCollision {
     public static void beforeMove(Entity entity, Vec3 movement) {
         if (entity instanceof ShipEntity || entity.isRemoved()) return;
 
-        carryWithShip(entity);
-        pushOutOfShips(entity);
+        if (!(entity instanceof Player)) {
+            carryWithShip(entity);
+            pushOutOfShips(entity);
+        }
 
         updateGroundSupport(entity, movement);
     }
@@ -121,6 +125,57 @@ public final class ShipCollision {
      * Это необходимо для штатного алгоритма step-up,
      * который использует Entity.onGround().
      */
+    public static void carryPlayerOnTick(Entity entity) {
+        if (!(entity instanceof Player)
+                || entity instanceof ShipEntity
+                || entity.isRemoved()) {
+            return;
+        }
+
+        Map<Entity, TrackingState> states =
+                entity.level().isClientSide ? CLIENT : SERVER;
+
+        TrackingState state;
+
+        synchronized (states) {
+            state = states.get(entity);
+        }
+
+        if (state == null) {
+            return;
+        }
+
+        ShipEntity ship = getShip(entity, state);
+
+        if (ship == null || ship.isRemoved()) {
+            synchronized (states) {
+                states.remove(entity);
+            }
+            return;
+        }
+
+        Vec3 oldCenter = entity.getBoundingBox().getCenter();
+
+// Где находилась бы прежняя точка привязки после движения корабля
+        Vec3 newAnchor = ship.localToWorldPhysics(state.localPosition);
+
+// Перемещение именно корабля
+        Vec3 shipDelta = newAnchor.subtract(state.worldAnchor);
+
+// Добавляем движение корабля к текущей позиции игрока.
+// Собственное движение игрока при этом не отменяется.
+        if (shipDelta.lengthSqr() > EPS) {
+            entity.setPos(
+                    entity.getX() + shipDelta.x,
+                    entity.getY() + shipDelta.y,
+                    entity.getZ() + shipDelta.z
+            );
+        }
+
+        state.worldAnchor = newAnchor;
+        state.shipYaw = ship.getShipPhysicsYaw();
+
+    }
     private static void updateGroundSupport(Entity entity, Vec3 movement) {
         if (entity.noPhysics || entity.isSpectator() || entity.isPassenger()) {
             return;
@@ -150,6 +205,9 @@ public final class ShipCollision {
         entity.resetFallDistance();
     }
     private static void carryWithShip(Entity entity) {
+        if (entity.level().isClientSide) {
+            return;
+        }
         Map<Entity, TrackingState> map = states(entity);
         TrackingState state;
 
@@ -171,7 +229,7 @@ public final class ShipCollision {
             return;
         }
 
-        Vec3 newAnchor = ship.localToWorld(state.localPosition);
+        Vec3 newAnchor = ship.localToWorldPhysics(state.localPosition);
         Vec3 delta = newAnchor.subtract(state.worldAnchor);
 
         if (delta.lengthSqr() > EPS) {
@@ -181,9 +239,10 @@ public final class ShipCollision {
                     entity.getZ() + delta.z
             );
         }
+        float physicsYaw = ship.getShipPhysicsYaw();
 
         float deltaYaw = Mth.wrapDegrees(
-                ship.getShipYaw() - state.shipYaw
+                physicsYaw - state.shipYaw
         );
 
         if (Math.abs(deltaYaw) > 1.0E-5F) {
@@ -204,7 +263,7 @@ public final class ShipCollision {
 
         synchronized (map) {
             state.worldAnchor = newAnchor;
-            state.shipYaw = ship.getShipYaw();
+            state.shipYaw = physicsYaw;
         }
     }
     /**
@@ -339,12 +398,80 @@ public final class ShipCollision {
 
         return best;
     }
+    public static boolean intersectsShipCollision(
+            Entity entity,
+            AABB worldBox
+    ) {
+        if (entity == null || entity.isRemoved()) {
+            return false;
+        }
 
+        AABB searchBounds = worldBox.inflate(1.05);
+
+        List<ShipEntity> ships = ShipRegistry.intersecting(
+                entity.level(),
+                searchBounds
+        );
+
+        double shrinkX = Math.min(0.05, worldBox.getXsize() * 0.1);
+        double shrinkZ = Math.min(0.05, worldBox.getZsize() * 0.1);
+
+        // Создаём тестовый бокс.
+        // Верх немного приподнят, чтобы точное касание палубы
+        // не потерялось из-за строгой SAT-проверки.
+        AABB testBox = new AABB(
+                worldBox.minX + shrinkX,
+                worldBox.minY,
+                worldBox.minZ + shrinkZ,
+
+                worldBox.maxX - shrinkX,
+                worldBox.maxY + CONTACT * 4.0,
+                worldBox.maxZ - shrinkZ
+        );
+
+        for (ShipEntity ship : ships) {
+            if (ship.isRemoved()) continue;
+
+            if (!ship.getWorldShipBounds()
+                    .inflate(1.05)
+                    .intersects(searchBounds)) {
+                continue;
+            }
+
+            for (AABB localBox : ship.getCollisionBoxes()) {
+                ShipOrientedBox orientedBox =
+                        ShipOrientedBox.fromLocalAabb(ship, localBox);
+
+                Vec3 push = orientedBox.getMinimumTranslation(testBox);
+
+                if (push != null) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
     // ------------------------------------------------------------
     // 2. ОТСЛЕЖИВАНИЕ СУЩНОСТИ НА КОРАБЛЕ
     // ------------------------------------------------------------
+    public static double getShipAnimationDistance(Entity entity) {
+        TrackingState state = getState(entity);
 
+        if (state == null) {
+            return -1.0;
+        }
+
+        // Если в текущем тике не было движения по палубе,
+        // анимация должна затухать до нуля.
+        if (state.animationTick != entity.tickCount) {
+            return 0.0;
+        }
+
+        return state.animationDistance;
+    }
     public static void afterMove(Entity entity, Vec3 movement) {
+
         if (entity instanceof ShipEntity || entity.isRemoved()) return;
 
         updateGroundSupport(entity, movement);
@@ -373,10 +500,30 @@ public final class ShipCollision {
         TrackingState state = new TrackingState();
 
         state.shipId = ship.getId();
-        state.localPosition = ship.worldToLocal(entity.position());
-        state.worldAnchor = entity.position();
-        state.shipYaw = ship.getShipYaw();
+
+        Vec3 center = entity.getBoundingBox().getCenter();
+        Vec3 localCenter = ship.worldToLocalPhysics(center);
+
+        state.localPosition = localCenter;
+        state.worldAnchor = center;
+        state.shipYaw = ship.getShipPhysicsYaw();
         state.lastCarryTick = entity.tickCount;
+
+// Считаем только движение относительно корабля.
+        if (sameShip) {
+            double dx = localCenter.x - previous.localPosition.x;
+            double dz = localCenter.z - previous.localPosition.z;
+
+            double previousDistance =
+                    previous.animationTick == entity.tickCount
+                            ? previous.animationDistance
+                            : 0.0;
+
+            state.animationDistance =
+                    previousDistance + Math.sqrt(dx * dx + dz * dz);
+        }
+
+        state.animationTick = entity.tickCount;
 
         if (sameShip) {
             state.stepProgress = previous.stepProgress;
@@ -1047,12 +1194,6 @@ public final class ShipCollision {
     // ------------------------------------------------------------
     // 4. SHIFT — УДЕРЖАНИЕ НА КРАЮ ПАЛУБЫ
     // ------------------------------------------------------------
-
-    /**
-     * Вызывается из Player.maybeBackOffFromEdge().
-     *
-     * null означает, что нужно оставить ванильное поведение.
-     */
     public static Vec3 maybeBackOffFromEdge(
             Player player,
             Vec3 movement,
@@ -1060,110 +1201,142 @@ public final class ShipCollision {
     ) {
         if (!player.isShiftKeyDown()) return null;
 
+        if (player.getAbilities().flying) return null;
+
         if (movement.y > 0.0) return null;
 
-        if (moverType != MoverType.SELF &&
-                moverType != MoverType.PLAYER) {
+        if (moverType != MoverType.SELF
+                && moverType != MoverType.PLAYER) {
             return null;
         }
 
         TrackingState state = getState(player);
-
         ShipEntity ship = getShip(player, state);
 
         if (ship == null) return null;
 
-        AABB localBox = worldToLocalAabb(
-                ship,
-                player.getBoundingBox()
-        );
+        float maxUpStep = player.maxUpStep();
 
-        if (!hasSupport(ship, localBox, SUPPORT_ABOVE)) {
+        AABB bounds = player.getBoundingBox();
+
+        // Проверяем, есть ли под игроком поверхность корабля.
+        if (wouldSlideOff(
+                player, ship, bounds,
+                0.0, 0.0, maxUpStep
+        )) {
             return null;
         }
 
         Vec3 localMovement = worldVectorToLocal(ship, movement);
 
-        double x = localMovement.x;
-        double z = localMovement.z;
+        double xMovement = localMovement.x;
+        double zMovement = localMovement.z;
 
-        double sx = Math.signum(x) * EDGE_STEP;
-        double sz = Math.signum(z) * EDGE_STEP;
+        double step = 0.05;
+
+        double signedStepX = Math.signum(xMovement) * step;
+        double signedStepZ = Math.signum(zMovement) * step;
 
         int guard = 0;
 
         // Сначала уменьшаем движение по X.
-        while (Math.abs(x) > EPS &&
-                !hasSupport(
-                        ship,
-                        localBox.move(x, 0.0, 0.0),
-                        SUPPORT_ABOVE
-                ) && guard++ < 128) {
-            x = reduceToZero(x, sx);
+        while (xMovement != 0.0
+                && wouldSlideOff(
+                player, ship, bounds,
+                xMovement, 0.0, maxUpStep
+        )
+                && guard++ < 128) {
+
+            if (Math.abs(xMovement) <= step) {
+                xMovement = 0.0;
+                break;
+            }
+
+            xMovement -= signedStepX;
         }
 
-        // Затем движение по Z.
         guard = 0;
 
-        while (Math.abs(z) > EPS &&
-                !hasSupport(
-                        ship,
-                        localBox.move(0.0, 0.0, z),
-                        SUPPORT_ABOVE
-                ) && guard++ < 128) {
-            z = reduceToZero(z, sz);
+        // Затем по Z.
+        while (zMovement != 0.0
+                && wouldSlideOff(
+                player, ship, bounds,
+                0.0, zMovement, maxUpStep
+        )
+                && guard++ < 128) {
+
+            if (Math.abs(zMovement) <= step) {
+                zMovement = 0.0;
+                break;
+            }
+
+            zMovement -= signedStepZ;
         }
 
-        // И в последнюю очередь диагональное перемещение.
         guard = 0;
 
-        while (Math.abs(x) > EPS &&
-                Math.abs(z) > EPS &&
-                !hasSupport(
-                        ship,
-                        localBox.move(x, 0.0, z),
-                        SUPPORT_ABOVE
-                ) && guard++ < 128) {
+        // После этого проверяем диагональное перемещение.
+        while (xMovement != 0.0
+                && zMovement != 0.0
+                && wouldSlideOff(
+                player, ship, bounds,
+                xMovement, zMovement, maxUpStep
+        )
+                && guard++ < 128) {
 
-            x = reduceToZero(x, sx);
-            z = reduceToZero(z, sz);
+            if (Math.abs(xMovement) <= step) {
+                xMovement = 0.0;
+            } else {
+                xMovement -= signedStepX;
+            }
+
+            if (Math.abs(zMovement) <= step) {
+                zMovement = 0.0;
+            } else {
+                zMovement -= signedStepZ;
+            }
         }
 
         return localVectorToWorld(
                 ship,
-                new Vec3(x, movement.y, z)
+                new Vec3(xMovement, movement.y, zMovement)
         );
     }
 
-    private static double reduceToZero(double value, double step) {
-        double result = value - step;
+    private static boolean wouldSlideOff(
+            Player player,
+            ShipEntity ship,
+            AABB bounds,
+            double localXMovement,
+            double localZMovement,
+            float fallDistance
+    ) {
+        Vec3 worldMovement = localVectorToWorld(
+                ship,
+                new Vec3(localXMovement, 0.0, localZMovement)
+        );
 
-        if (Math.signum(result) != Math.signum(value) ||
-                Math.abs(result) < EPS) {
-            return 0.0;
-        }
+        AABB boundsToCheck = new AABB(
+                bounds.minX + worldMovement.x,
+                bounds.minY - fallDistance - 1.0E-5,
+                bounds.minZ + worldMovement.z,
 
-        return result;
+                bounds.maxX + worldMovement.x,
+                bounds.minY,
+                bounds.maxZ + worldMovement.z
+        );
+
+        return !intersectsShipCollision(player, boundsToCheck);
     }
-
-    // ------------------------------------------------------------
-    // 5. ПРЕОБРАЗОВАНИЕ КООРДИНАТ
-    // ------------------------------------------------------------
-
-    /**
-     * Мировой AABB переводится в локальный AABB корабля.
-     *
-     * Это консервативное приближение для повёрнутого хитбокса.
-     */
     private static AABB worldToLocalAabb(
             ShipEntity ship,
             AABB world
     ) {
         Vec3[] corners = {
-                ship.worldToLocal(new Vec3(world.minX, world.minY, world.minZ)),
-                ship.worldToLocal(new Vec3(world.maxX, world.minY, world.minZ)),
-                ship.worldToLocal(new Vec3(world.maxX, world.minY, world.maxZ)),
-                ship.worldToLocal(new Vec3(world.minX, world.minY, world.maxZ))
+                ship.worldToLocalPhysics(new Vec3(world.minX, world.minY, world.minZ)),
+                ship.worldToLocalPhysics(new Vec3(world.maxX, world.minY, world.minZ)),
+                ship.worldToLocalPhysics(new Vec3(world.maxX, world.minY, world.maxZ)),
+                ship.worldToLocalPhysics(new Vec3(world.minX, world.minY, world.maxZ))
         };
 
         double minX = Double.MAX_VALUE;
@@ -1192,7 +1365,7 @@ public final class ShipCollision {
             ShipEntity ship,
             Vec3 world
     ) {
-        double r = Math.toRadians(ship.getShipYaw());
+        double r = Math.toRadians(ship.getShipPhysicsYaw());
 
         double c = Math.cos(r);
         double s = Math.sin(r);
@@ -1208,7 +1381,7 @@ public final class ShipCollision {
             ShipEntity ship,
             Vec3 local
     ) {
-        double r = Math.toRadians(ship.getShipYaw());
+        double r = Math.toRadians(ship.getShipPhysicsYaw());
 
         double c = Math.cos(r);
         double s = Math.sin(r);

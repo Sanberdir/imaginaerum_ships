@@ -110,6 +110,9 @@ public class ShipEntity extends Entity implements IEntityWithComplexSpawn {
     // ---------------------------------------------------------------- поворот
 
     public float getShipYaw()  { return yaw; }
+    public float getShipPhysicsYaw() {
+        return yaw;
+    }
     public float getShipYawO() { return yawO; }
     public void setTurnSpeed(float degPerTick) { this.turnSpeed = degPerTick; }
 
@@ -206,24 +209,56 @@ public class ShipEntity extends Entity implements IEntityWithComplexSpawn {
         }
     }
 
-    /** Локальные координаты корабля -> мир. Должно совпадать с рендерером. */
+    /** Локальные координаты корабля -> мир. Для визуализации. */
     public Vec3 localToWorld(Vec3 l) {
-        double r = Math.toRadians(yaw), c = Math.cos(r), s = Math.sin(r);
-        double x = l.x - pivot.x, z = l.z - pivot.z;
+        return localToWorld(l, yaw);
+    }
+
+    /** Мир -> локальные координаты корабля. Для визуализации. */
+    public Vec3 worldToLocal(Vec3 w) {
+        return worldToLocal(w, yaw);
+    }
+
+    /** Локальные координаты -> мир с заданным углом. */
+    public Vec3 localToWorld(Vec3 l, float rotationYaw) {
+        double r = Math.toRadians(rotationYaw);
+        double c = Math.cos(r);
+        double s = Math.sin(r);
+
+        double x = l.x - pivot.x;
+        double z = l.z - pivot.z;
+
         return new Vec3(
                 getX() + x * c - z * s,
                 getY() + l.y - pivot.y,
-                getZ() + x * s + z * c);
+                getZ() + x * s + z * c
+        );
     }
 
-    /** Мир -> локальные координаты корабля. */
-    public Vec3 worldToLocal(Vec3 w) {
-        double r = Math.toRadians(yaw), c = Math.cos(r), s = Math.sin(r);
-        double dx = w.x - getX(), dz = w.z - getZ();
+    /** Мир -> локальные координаты с заданным углом. */
+    public Vec3 worldToLocal(Vec3 w, float rotationYaw) {
+        double r = Math.toRadians(rotationYaw);
+        double c = Math.cos(r);
+        double s = Math.sin(r);
+
+        double dx = w.x - getX();
+        double dz = w.z - getZ();
+
         return new Vec3(
                 dx * c + dz * s + pivot.x,
                 w.y - getY() + pivot.y,
-                -dx * s + dz * c + pivot.z);
+                -dx * s + dz * c + pivot.z
+        );
+    }
+
+    /** Физическое преобразование локальных координат в мировые. */
+    public Vec3 localToWorldPhysics(Vec3 local) {
+        return localToWorld(local, getShipPhysicsYaw());
+    }
+
+    /** Физическое преобразование мировых координат в локальные. */
+    public Vec3 worldToLocalPhysics(Vec3 world) {
+        return worldToLocal(world, getShipPhysicsYaw());
     }
 
     // ---------------------------------------------------------------- plot
