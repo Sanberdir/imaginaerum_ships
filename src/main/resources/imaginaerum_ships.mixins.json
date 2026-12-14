@@ -9,6 +9,7 @@
     "PlayerShipReachMixin",
     "ShipEntityMovementMixin",
     "ShipPlayerEdgeMixin",
+    "entity.EntityInsideShipBlocksMixin",
     "fluid.EntityShipEyeFluidMixin",
     "fluid.EntityShipFluidMixin",
     "fluid.FlowingFluidShipMixin",
@@ -36,6 +37,7 @@
     "client.ClientLevelSoundMixin",
     "client.LevelRendererMixin",
     "client.ParticleEngineMixin",
+    "client.ShipHitboxMixin",
     "client.SoundEngineMixin",
     "fluid.CameraShipFogMixin",
     "level.LevelRendererLightMixin"

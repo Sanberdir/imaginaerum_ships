@@ -1,5 +1,6 @@
 package imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship;
 
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.collision.ShipOrientedBox;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.interaction.ShipInteractionHandler;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.plot.*;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.shipyard.ShipyardStructure;
@@ -51,7 +52,25 @@ public class ShipEntity extends Entity implements IEntityWithComplexSpawn {
 
     private static final EntityDataAccessor<Float> YAW =
             SynchedEntityData.defineId(ShipEntity.class, EntityDataSerializers.FLOAT);
+    // Локальный хитбокс размеров корабля.
 
+
+    // Размер корабля в локальных координатах.
+    private AABB localShipBounds = new AABB(0, 0, 0, 0, 0, 0);
+
+    // Текущий мировой AABB, охватывающий вращающийся корабль.
+    private AABB worldShipBounds = new AABB(0, 0, 0, 0, 0, 0);
+
+    // Мировой AABB предыдущего обновления.
+    private AABB lastWorldShipBounds = new AABB(0, 0, 0, 0, 0, 0);
+
+    // Объединение предыдущего и текущего AABB.
+    private AABB sweptWorldShipBounds = new AABB(0, 0, 0, 0, 0, 0);
+
+    // Геометрия вращающегося хитбокса.
+    private ShipOrientedBox orientedShipBounds;
+
+    private boolean shipBoundsInitialized;
     private static final double SUBMERGE_DEPTH = 0.25;
     private static final double GRAVITY = 0.04;
     private static final double FLOAT_STRENGTH = 0.08;
@@ -85,6 +104,7 @@ public class ShipEntity extends Entity implements IEntityWithComplexSpawn {
 
     public ShipEntity(EntityType<?> entityType, Level level) {
         super(entityType, level);
+        rebuildShipBounds();
     }
 
     // ---------------------------------------------------------------- поворот
@@ -97,8 +117,73 @@ public class ShipEntity extends Entity implements IEntityWithComplexSpawn {
         yawO = yaw;
         yaw = value;
         entityData.set(YAW, value);
+
+        if (shipBoundsInitialized) {
+            rebuildShipBounds();
+        }
+    }
+    /**
+     * Сохраняет предыдущую мировую границу перед началом нового тика.
+     */
+    private static AABB union(AABB a, AABB b) {
+        return new AABB(
+                Math.min(a.minX, b.minX),
+                Math.min(a.minY, b.minY),
+                Math.min(a.minZ, b.minZ),
+                Math.max(a.maxX, b.maxX),
+                Math.max(a.maxY, b.maxY),
+                Math.max(a.maxZ, b.maxZ)
+        );
     }
 
+    /**
+     * Вызывается один раз в начале тика.
+     */
+    private void beginShipBoundsTick() {
+        if (!shipBoundsInitialized) {
+            rebuildShipBounds();
+            return;
+        }
+
+        lastWorldShipBounds = worldShipBounds;
+        sweptWorldShipBounds = worldShipBounds;
+    }
+
+    /**
+     * Пересчитывает все границы корабля.
+     */
+    private void rebuildShipBounds() {
+        if (blockCount <= 0) {
+            localShipBounds = new AABB(0, 0, 0, 0, 0, 0);
+        } else {
+            localShipBounds = new AABB(
+                    minBlock.getX(),
+                    minBlock.getY(),
+                    minBlock.getZ(),
+                    maxBlock.getX() + 1.0,
+                    maxBlock.getY() + 1.0,
+                    maxBlock.getZ() + 1.0
+            );
+        }
+
+        orientedShipBounds = ShipOrientedBox.fromLocalAabb(
+                this,
+                localShipBounds
+        );
+
+        worldShipBounds = orientedShipBounds.getEnclosingAabb();
+
+        if (!shipBoundsInitialized) {
+            lastWorldShipBounds = worldShipBounds;
+            sweptWorldShipBounds = worldShipBounds;
+            shipBoundsInitialized = true;
+        } else {
+            sweptWorldShipBounds = union(
+                    lastWorldShipBounds,
+                    worldShipBounds
+            );
+        }
+    }
     @Override
     public void lerpTo(double x, double y, double z, float yRot, float xRot, int steps) {
         lerpX = x;
@@ -230,7 +315,11 @@ public class ShipEntity extends Entity implements IEntityWithComplexSpawn {
             skyLight.markDirty();
             BlockPos oldMin = minBlock, oldMax = maxBlock;
             updateBounds(key, state.isAir());
-            if (!oldMin.equals(minBlock) || !oldMax.equals(maxBlock)) refreshDimensions();
+            rebuildShipBounds();
+
+            if (!oldMin.equals(minBlock) || !oldMax.equals(maxBlock)) {
+                refreshDimensions();
+            }
         }
 
         // Много изменений одной клетки за тик шлём одним пакетом.
@@ -364,43 +453,39 @@ public class ShipEntity extends Entity implements IEntityWithComplexSpawn {
                 (minBlock.getX() + maxBlock.getX() + 1) / 2.0,
                 minBlock.getY(),
                 (minBlock.getZ() + maxBlock.getZ() + 1) / 2.0);
+        rebuildShipBounds();
     }
 
     public AABB getLocalShipBounds() {
-        return new AABB(
-                minBlock.getX(), minBlock.getY(), minBlock.getZ(),
-                maxBlock.getX() + 1.0, maxBlock.getY() + 1.0, maxBlock.getZ() + 1.0);
+        return localShipBounds;
     }
 
-    /** Осевой бокс, описанный вокруг повёрнутого корабля. */
     public AABB getWorldShipBounds() {
-        AABB l = getLocalShipBounds();
-        double minX = Double.MAX_VALUE, minZ = Double.MAX_VALUE;
-        double maxX = -Double.MAX_VALUE, maxZ = -Double.MAX_VALUE;
-
-        double[][] corners = {
-                {l.minX, l.minZ}, {l.maxX, l.minZ}, {l.maxX, l.maxZ}, {l.minX, l.maxZ}
-        };
-        for (double[] c : corners) {
-            Vec3 w = localToWorld(new Vec3(c[0], l.minY, c[1]));
-            minX = Math.min(minX, w.x);
-            maxX = Math.max(maxX, w.x);
-            minZ = Math.min(minZ, w.z);
-            maxZ = Math.max(maxZ, w.z);
-        }
-        double y = getY() + l.minY - pivot.y;
-        return new AABB(minX, y, minZ, maxX, y + l.getYsize(), maxZ);
+        return worldShipBounds;
     }
+
+    public AABB getLastWorldShipBounds() {
+        return lastWorldShipBounds;
+    }
+
+    public AABB getSweptShipBounds() {
+        return sweptWorldShipBounds;
+    }
+
+    public ShipOrientedBox getOrientedShipBounds() {
+        return orientedShipBounds;
+    }
+
 
     /** Границы и счётчик по индексу. Pivot здесь не трогается (он фиксируется при создании). */
     private void recalculateBounds() {
         skyLight.markDirty();
         blockCount = blocks.size();
         collisionBoxes = null;
-
         if (blocks.isEmpty()) {
             minBlock = BlockPos.ZERO;
             maxBlock = BlockPos.ZERO;
+            rebuildShipBounds();
             return;
         }
 
@@ -418,6 +503,7 @@ public class ShipEntity extends Entity implements IEntityWithComplexSpawn {
 
         minBlock = new BlockPos(minX, minY, minZ);
         maxBlock = new BlockPos(maxX, maxY, maxZ);
+        rebuildShipBounds();
     }
 
     @Override
@@ -427,7 +513,7 @@ public class ShipEntity extends Entity implements IEntityWithComplexSpawn {
 
     @Override
     public AABB getBoundingBoxForCulling() {
-        return getWorldShipBounds().inflate(1.0);
+        return getSweptShipBounds().inflate(1.0);
     }
 
     // ---------------------------------------------------------------- изменение блоков
@@ -536,9 +622,17 @@ public class ShipEntity extends Entity implements IEntityWithComplexSpawn {
     }
 
     // ---------------------------------------------------------------- тик и плавучесть
+    @Override
+    public void setPos(double x, double y, double z) {
+        super.setPos(x, y, z);
 
+        if (shipBoundsInitialized) {
+            rebuildShipBounds();
+        }
+    }
     @Override
     public void tick() {
+        beginShipBoundsTick();
         super.tick();
 
         if (level().isClientSide) {
@@ -555,6 +649,8 @@ public class ShipEntity extends Entity implements IEntityWithComplexSpawn {
                 yaw += Mth.wrapDegrees(yawTarget - yaw) / yawSteps;
                 yawSteps--;
             }
+
+            rebuildShipBounds();
             return;
         }
 
@@ -617,6 +713,7 @@ public class ShipEntity extends Entity implements IEntityWithComplexSpawn {
 
         setDeltaMovement(velocity);
         move(MoverType.SELF, velocity);
+        rebuildShipBounds();
     }
 
     private double findWaterSurface(AABB box) {
@@ -849,6 +946,7 @@ public class ShipEntity extends Entity implements IEntityWithComplexSpawn {
             resetPivot();
         }
         refreshDimensions();
+        rebuildShipBounds();
     }
 
     @Override

@@ -27,6 +27,8 @@ import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.client.RenderTypeHelper;
 import net.neoforged.neoforge.client.model.data.ModelData;
 
+import java.util.List;
+
 public class ShipRenderer extends EntityRenderer<ShipEntity> {
 
     private final BlockRenderDispatcher blockRenderer;
@@ -93,23 +95,15 @@ public class ShipRenderer extends EntityRenderer<ShipEntity> {
             pose.popPose();
         }
 
-        // Выделение блока — пока действуют трансформации корабля.
-        ShipSelectionRenderer.render(
-                ship,
-                pose,
-                buffers,
-                partialTick
-        );
+        ShipSelectionRenderer.render(ship, pose, buffers, partialTick);
+
+
 
         pose.popPose();
 
-        // Хитбоксы (F3+B)
-        if (Minecraft.getInstance().getEntityRenderDispatcher().shouldRenderHitBoxes()) {
-            // Оставь существующий код хитбоксов без изменений.
-        }
-
         super.render(ship, entityYaw, partialTick, pose, buffers, light);
     }
+
     private void renderFluid(ShipEntity ship, BlockState state, FluidState fluid,
                              BlockPos local, PoseStack pose, MultiBufferSource buffers, int light) {
         BlockPos plotPos = ship.toPlotPos(local);

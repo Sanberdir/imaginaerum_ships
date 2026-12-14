@@ -1,6 +1,8 @@
 package imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.collision;
 
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.ShipEntity;
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.ShipRegistry;
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.plot.ShipPlot;
 import net.minecraft.core.BlockPos;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
@@ -11,6 +13,8 @@ import net.minecraft.world.level.block.SoundType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.shapes.CollisionContext;
+import net.minecraft.world.phys.shapes.VoxelShape;
 
 import java.util.*;
 
@@ -203,36 +207,74 @@ public final class ShipCollision {
             state.shipYaw = ship.getShipYaw();
         }
     }
+    /**
+     * Проверяет столкновение с настоящими повернутыми collision boxes корабля.
+     */
+    private static Vec3 findOrientedPush(
+            ShipEntity ship,
+            AABB entityBox
+    ) {
+        Vec3 bestPush = null;
+        double bestDistance = Double.MAX_VALUE;
 
+        for (AABB localCollisionBox : ship.getCollisionBoxes()) {
+
+            // Каждый реальный collision box корабля вращается вместе с ним.
+            ShipOrientedBox orientedBox =
+                    ShipOrientedBox.fromLocalAabb(ship, localCollisionBox);
+
+            Vec3 push = orientedBox.getMinimumTranslation(entityBox);
+
+            if (push == null) {
+                continue;
+            }
+
+            double distance = push.lengthSqr();
+
+            if (distance < bestDistance) {
+                bestDistance = distance;
+                bestPush = push;
+            }
+        }
+
+        return bestPush;
+    }
     /**
      * Если бокс сущности пересекается с коллизией корабля — сдвигает сущность
      * по оси минимального проникновения (X / Y / Z в локальной системе корабля).
      */
     private static void pushOutOfShips(Entity entity) {
-        if (entity.noPhysics || entity.isSpectator() || entity.isPassenger()) return;
+        if (entity.noPhysics || entity.isSpectator() || entity.isPassenger()) {
+            return;
+        }
 
         AABB worldBox = entity.getBoundingBox();
 
-        List<ShipEntity> ships = entity.level().getEntitiesOfClass(
-                ShipEntity.class,
-                worldBox.inflate(SEARCH_RADIUS)
+        List<ShipEntity> ships = ShipRegistry.intersecting(
+                entity.level(),
+                worldBox.inflate(0.5)
         );
-
-        if (ships.isEmpty()) return;
 
         for (ShipEntity ship : ships) {
             if (ship.isRemoved()) continue;
 
+            // Первый уровень: быстрый поиск по мировому AABB.
+            if (!ship.getWorldShipBounds()
+                    .inflate(0.5)
+                    .intersects(entity.getBoundingBox())) {
+                continue;
+            }
+
+            // Второй уровень: точная проверка повернутых боксов блоков.
             for (int i = 0; i < PUSH_ITERATIONS; i++) {
+
                 AABB box = entity.getBoundingBox();
 
-                if (!ship.getWorldShipBounds().inflate(0.5).intersects(box)) break;
+                Vec3 worldPush = findOrientedPush(ship, box);
 
-                Vec3 localPush = findLocalPush(ship, worldToLocalAabb(ship, box));
-
-                if (localPush == null) break;
-
-                Vec3 worldPush = localVectorToWorld(ship, localPush);
+                if (worldPush == null) {
+                    break;
+                }
 
                 entity.setPos(
                         entity.getX() + worldPush.x,
@@ -314,6 +356,17 @@ public final class ShipCollision {
             return;
         }
 
+        // Запускаем оригинальное поведение блока под ногами.
+        // При прыжке stepOn вызывать не нужно.
+        if (movement.y <= EPS && entity.onGround()) {
+            applyStepOn(entity, ship);
+
+            if (!entity.isAlive()) {
+                removeState(entity);
+                return;
+            }
+        }
+
         TrackingState previous = getState(entity);
         boolean sameShip = previous != null && previous.shipId == ship.getId();
 
@@ -337,7 +390,177 @@ public final class ShipCollision {
             map.put(entity, state);
         }
     }
+    /**
+     * Вызывает оригинальный Block.stepOn() для блока,
+     * на котором находится сущность.
+     */
+    private static void applyStepOn(Entity entity, ShipEntity ship) {
+        ShipPlot plot = ship.getPlot();
 
+        if (plot == null) return;
+
+        AABB localBox = worldToLocalAabb(
+                ship,
+                entity.getBoundingBox()
+        );
+
+        BlockPos localPos = findStepOnBlock(
+                entity,
+                ship,
+                plot,
+                localBox
+        );
+
+        if (localPos == null) return;
+
+        BlockPos plotPos = plot.toPlot(localPos);
+
+        // Берём фактическое состояние из настоящего plot-чанка.
+        BlockState state = entity.level().getBlockState(plotPos);
+
+        if (state.isAir()) return;
+
+        // Оригинальный ванильный вызов.
+        state.getBlock().stepOn(
+                entity.level(),
+                plotPos,
+                state,
+                entity
+        );
+    }
+
+    /**
+     * Ищет блок, чья верхняя поверхность поддерживает сущность.
+     *
+     * Учитывает реальную форму коллизии блока, а не только его координаты.
+     */
+    private static BlockPos findStepOnBlock(
+            Entity entity,
+            ShipEntity ship,
+            ShipPlot plot,
+            AABB localBox
+    ) {
+        int minX = Mth.floor(localBox.minX);
+        int maxX = Mth.floor(localBox.maxX - EPS);
+
+        int minY = Mth.floor(
+                localBox.minY - SUPPORT_BELOW - 1.0
+        );
+
+        int maxY = Mth.floor(
+                localBox.minY + STEP_SUPPORT_ABOVE
+        );
+
+        int minZ = Mth.floor(localBox.minZ);
+        int maxZ = Mth.floor(localBox.maxZ - EPS);
+
+        double centerX = (localBox.minX + localBox.maxX) * 0.5;
+        double centerZ = (localBox.minZ + localBox.maxZ) * 0.5;
+
+        double bestScore = Double.MAX_VALUE;
+        BlockPos bestPos = null;
+
+        for (int x = minX; x <= maxX; x++) {
+            for (int y = minY; y <= maxY; y++) {
+                for (int z = minZ; z <= maxZ; z++) {
+
+                    BlockPos localPos = new BlockPos(x, y, z);
+
+                    if (!plot.canHold(localPos)) continue;
+
+                    // Индекс корабля позволяет быстро пропустить пустые блоки.
+                    BlockState indexedState = ship.getShipBlockState(localPos);
+
+                    if (indexedState.isAir()) continue;
+
+                    BlockPos plotPos = plot.toPlot(localPos);
+
+                    BlockState state = entity.level().getBlockState(plotPos);
+
+                    if (state.isAir()) continue;
+
+                    // Получаем настоящую форму коллизии блока.
+                    VoxelShape shape = state.getCollisionShape(
+                            entity.level(),
+                            plotPos,
+                            CollisionContext.of(entity)
+                    );
+
+                    if (shape.isEmpty()) continue;
+
+                    for (AABB shapeBox : shape.toAabbs()) {
+
+                        // VoxelShape хранит координаты относительно блока.
+                        double shapeMinX = x + shapeBox.minX;
+                        double shapeMaxX = x + shapeBox.maxX;
+
+                        double shapeMaxY = y + shapeBox.maxY;
+
+                        double shapeMinZ = z + shapeBox.minZ;
+                        double shapeMaxZ = z + shapeBox.maxZ;
+
+                        // Проверяем горизонтальное пересечение.
+                        double overlapX = Math.min(
+                                localBox.maxX,
+                                shapeMaxX
+                        ) - Math.max(
+                                localBox.minX,
+                                shapeMinX
+                        );
+
+                        double overlapZ = Math.min(
+                                localBox.maxZ,
+                                shapeMaxZ
+                        ) - Math.max(
+                                localBox.minZ,
+                                shapeMinZ
+                        );
+
+                        if (overlapX <= EPS || overlapZ <= EPS) {
+                            continue;
+                        }
+
+                        // Проверяем расстояние от ног до верхней поверхности.
+                        double verticalGap = localBox.minY - shapeMaxY;
+
+                        if (verticalGap < -SUPPORT_BELOW
+                                || verticalGap > STEP_SUPPORT_ABOVE) {
+                            continue;
+                        }
+
+                        // При нескольких кандидатах предпочитаем блок,
+                        // расположенный ближе к центру сущности.
+                        double closestX = Mth.clamp(
+                                centerX,
+                                shapeMinX,
+                                shapeMaxX
+                        );
+
+                        double closestZ = Mth.clamp(
+                                centerZ,
+                                shapeMinZ,
+                                shapeMaxZ
+                        );
+
+                        double dx = centerX - closestX;
+                        double dz = centerZ - closestZ;
+
+                        double score =
+                                Math.abs(verticalGap) * 1000.0
+                                        + dx * dx
+                                        + dz * dz;
+
+                        if (score < bestScore) {
+                            bestScore = score;
+                            bestPos = localPos;
+                        }
+                    }
+                }
+            }
+        }
+
+        return bestPos;
+    }
     // ------------------------------------------------------------
     // 2.1 ЗВУК ШАГОВ НА КОРАБЛЕ
     // ------------------------------------------------------------
@@ -422,10 +645,15 @@ public final class ShipCollision {
             return previousShip;
         }
 
-        AABB search = worldBox.inflate(SEARCH_RADIUS);
+        AABB search = worldBox.inflate(
+                0.25,
+                SUPPORT_ABOVE + SUPPORT_BELOW,
+                0.25
+        );
 
-        for (ShipEntity ship : entity.level().getEntitiesOfClass(
-                ShipEntity.class, search
+        for (ShipEntity ship : ShipRegistry.intersecting(
+                entity.level(),
+                search
         )) {
             if (ship.isRemoved()) continue;
 
@@ -506,12 +734,10 @@ public final class ShipCollision {
                 .expandTowards(movement)
                 .inflate(0.05);
 
-        List<ShipEntity> ships =
-                entity.level().getEntitiesOfClass(
-                        ShipEntity.class,
-                        swept.inflate(SEARCH_RADIUS)
-                );
-
+        List<ShipEntity> ships = ShipRegistry.intersecting(
+                entity.level(),
+                swept.inflate(0.5)
+        );
         if (ships.isEmpty()) return movement;
 
         Vec3 result = movement;

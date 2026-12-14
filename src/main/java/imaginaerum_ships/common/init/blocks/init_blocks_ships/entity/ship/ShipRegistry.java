@@ -4,6 +4,7 @@ import imaginaerum_ships.ImaginaerumShips;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.plot.ShipPlot;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.AABB;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.entity.EntityJoinLevelEvent;
@@ -11,6 +12,7 @@ import net.neoforged.neoforge.event.entity.EntityLeaveLevelEvent;
 import net.neoforged.neoforge.event.level.LevelEvent;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -36,7 +38,33 @@ public final class ShipRegistry {
             SHIPS.computeIfAbsent(event.getLevel(), level -> new CopyOnWriteArrayList<>()).addIfAbsent(ship);
         }
     }
+    /**
+     * Возвращает корабли, чьи мировые swept bounds пересекаются
+     * с указанной областью.
+     *
+     * Не использует Entity.getBoundingBox() корабля.
+     */
+    public static List<ShipEntity> intersecting(Level level, AABB bounds) {
+        List<ShipEntity> registered = SHIPS.get(level);
 
+        if (registered == null || registered.isEmpty()) {
+            return List.of();
+        }
+
+        List<ShipEntity> result = new ArrayList<>();
+
+        for (ShipEntity ship : registered) {
+            if (ship.isRemoved()) {
+                continue;
+            }
+
+            if (ship.getSweptShipBounds().intersects(bounds)) {
+                result.add(ship);
+            }
+        }
+
+        return result;
+    }
     @SubscribeEvent
     public static void onLeave(EntityLeaveLevelEvent event) {
         if (!(event.getEntity() instanceof ShipEntity ship)) return;
