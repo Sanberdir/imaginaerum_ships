@@ -68,8 +68,15 @@ public final class ShipyardNetwork {
                     });
                 }
         );
-        registrar.playToServer(ShipPlacePayload.TYPE, ShipPlacePayload.STREAM_CODEC,
-                ShipInteractionHandler::handlePlace);
+        registrar.playToServer(
+                ShipPlacePayload.TYPE,
+                ShipPlacePayload.STREAM_CODEC,
+                (payload, context) -> {
+                    context.enqueueWork(() ->
+                            ShipInteractionHandler.handlePlace(payload, context)
+                    );
+                }
+        );
 
         registrar.playToClient(
                 ShipMiningProgressPayload.TYPE,
@@ -84,8 +91,15 @@ public final class ShipyardNetwork {
                     );
                 }
         );
-        registrar.playToClient(ShipBlockUpdatePayload.TYPE, ShipBlockUpdatePayload.STREAM_CODEC,
-                ShipInteractionHandler::handleUpdate);
+        registrar.playToClient(
+                ShipBlockUpdatePayload.TYPE,
+                ShipBlockUpdatePayload.STREAM_CODEC,
+                (payload, context) -> {
+                    context.enqueueWork(() ->
+                            ShipInteractionHandler.handleUpdate(payload, context)
+                    );
+                }
+        );
     }
 
     private static void handleAssemble(

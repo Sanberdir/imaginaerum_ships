@@ -44,6 +44,7 @@ public final class ShipInteractionHandler {
         return !player.isSpectator()
                 && player.gameMode.getGameModeForPlayer() != GameType.ADVENTURE;
     }
+
     public static void handlePlace(ShipPlacePayload p, IPayloadContext ctx) {
 
         if (!(ctx.player() instanceof ServerPlayer player)) return;
@@ -55,16 +56,17 @@ public final class ShipInteractionHandler {
 
         if (!canBuild(player)) return;
         if (!inReach(player, ship, p.pos())) return;
+
         long now = level.getGameTime();
         Long last = LAST_PLACE.put(player.getUUID(), now);
+
         if (last != null && last == now) return;
+
         InteractionHand hand = p.hand();
         ItemStack stack = player.getItemInHand(hand);
 
-        // Позиция блока в plot.
+        // Переводим координаты попадания в plot.
         BlockPos plotPos = ship.toPlotPos(p.pos());
-
-        // Точка попадания также переводится в plot.
         Vec3 plotHit = ship.getPlot().toPlot(p.hit());
 
         BlockHitResult hit = new BlockHitResult(
@@ -74,10 +76,6 @@ public final class ShipInteractionHandler {
                 false
         );
 
-        /*
-         * Важно: получаем блок непосредственно из настоящего Level.
-         * Level.getBlockState обращается к plot-чанку через существующие Mixin.
-         */
         BlockState clicked = level.getBlockState(plotPos);
 
         if (clicked.isAir()) return;
@@ -89,16 +87,21 @@ public final class ShipInteractionHandler {
         boolean skipBlockUse =
                 player.isSecondaryUseActive() && holdingSomething;
 
-        // Поворачиваем взгляд относительно корабля на время взаимодействия.
+        // Определяем попадание по жидкости до изменения yaw.
+        BlockHitResult fluidHit =
+                stack.getItem() instanceof net.minecraft.world.item.BucketItem
+                        ? traceFluid(level, player, ship)
+                        : null;
+
         float originalYaw = player.getYRot();
-        float localYaw = originalYaw - ship.getShipYaw();
-        BlockHitResult fluidHit = stack.getItem() instanceof net.minecraft.world.item.BucketItem
-                ? traceFluid(level, player, ship) : null;
+
         try {
-            player.setYRot(localYaw);
 
+            // Направление взгляда относительно корабля.
+            player.setYRot(originalYaw - ship.getShipYaw());
+
+            // 1. Сначала обрабатываем взаимодействие с блоком.
             if (!skipBlockUse) {
-
 
                 ItemInteractionResult itemResult = clicked.useItemOn(
                         stack,
@@ -113,10 +116,7 @@ public final class ShipInteractionHandler {
                     return;
                 }
 
-                /*
-                 * Если предмет пустой или блок передал взаимодействие
-                 * стандартному обработчику блока, вызываем useWithoutItem.
-                 */
+                // Ванильное взаимодействие с блоком без предмета.
                 if (stack.isEmpty()
                         || itemResult == ItemInteractionResult.PASS_TO_DEFAULT_BLOCK_INTERACTION) {
 
@@ -133,42 +133,20 @@ public final class ShipInteractionHandler {
                 }
             }
 
-            if (stack.isEmpty()) {
-                return;
-            }
+            if (stack.isEmpty()) return;
 
-            /*
-             * Не вызываем ServerPlayerGameMode.useItemOn:
-             * он проверяет дистанцию в координатах plot.
-             *
-             * ItemStack.useOn запускает обычный путь использования предмета.
-             * Для семян это приводит к BlockItem.place и штатной проверке
-             * возможности установки растения.
-             */
-            if (stack.getItem() instanceof net.minecraft.world.item.BlockItem blockItem) {
-                net.minecraft.world.item.context.BlockPlaceContext placeContext =
-                        new net.minecraft.world.item.context.BlockPlaceContext(
-                                new UseOnContext(level, player, hand, stack, hit)
-                        );
-
-                BlockPos placementPos = placeContext.getClickedPos();
-
-                if (!level.getBlockState(placementPos).canBeReplaced(placeContext)) {
-                    placementPos = placementPos.relative(placeContext.getClickedFace());
-                }
-
-
-            }
+            // 2. Обработка ведер.
             if (stack.getItem() instanceof net.minecraft.world.item.BucketItem bucket) {
-                InteractionResult r = useBucket(level, player, ship, hand, stack, bucket, hit, fluidHit);
-                if (r.consumesAction()) player.swing(hand, true);
-                return;
-            }
-            if (stack.getItem() instanceof BlockItem blockItem
-                    && blockItem.getBlock() instanceof CropBlock) {
 
-                InteractionResult result = placeCropDirect(
-                        level, player, ship, hand, stack, blockItem, hit
+                InteractionResult result = useBucket(
+                        level,
+                        player,
+                        ship,
+                        hand,
+                        stack,
+                        bucket,
+                        hit,
+                        fluidHit
                 );
 
                 if (result.consumesAction()) {
@@ -177,39 +155,42 @@ public final class ShipInteractionHandler {
 
                 return;
             }
-            BlockPlaceContext placeContext = new BlockPlaceContext(
-                    new UseOnContext(level, player, hand, stack, hit)
-            );
-            BlockPos placementPos = placeContext.getClickedPos();
 
-            if (!level.getBlockState(placementPos).canBeReplaced(placeContext)) {
-                placementPos = placementPos.relative(placeContext.getClickedFace());
+            // 3. Отдельная обработка культур.
+            if (stack.getItem() instanceof BlockItem blockItem
+                    && blockItem.getBlock() instanceof CropBlock) {
+
+                InteractionResult result = placeCropDirect(
+                        level,
+                        player,
+                        ship,
+                        hand,
+                        stack,
+                        blockItem,
+                        hit
+                );
+
+                if (result.consumesAction()) {
+                    player.swing(hand, true);
+                }
+
+                return;
             }
 
-            BlockPos localPlacementPos = ship.getPlot().toLocal(placementPos);
-
+            // 4. Обычная установка блока или использование предмета.
             InteractionResult result = stack.useOn(
                     new UseOnContext(level, player, hand, stack, hit)
             );
 
             if (result.consumesAction()) {
                 player.swing(hand, true);
-
-                BlockState placedState = level.getBlockState(placementPos);
-
-                playPlacementSound(
-                        level,
-                        ship,
-                        localPlacementPos,
-                        placedState
-                );
-
             }
 
         } finally {
             player.setYRot(originalYaw);
         }
     }
+
     private static BlockHitResult traceFluid(ServerLevel level, ServerPlayer player, ShipEntity ship) {
         Vec3 eye = player.getEyePosition();
         Vec3 end = eye.add(player.getViewVector(1.0F).scale(player.blockInteractionRange()));
