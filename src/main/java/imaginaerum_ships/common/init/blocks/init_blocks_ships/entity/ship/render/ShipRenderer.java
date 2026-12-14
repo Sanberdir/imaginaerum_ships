@@ -93,38 +93,21 @@ public class ShipRenderer extends EntityRenderer<ShipEntity> {
             pose.popPose();
         }
 
-        pose.popPose();
-
-        // Хитбоксы (F3+B)
-        if (Minecraft.getInstance().getEntityRenderDispatcher().shouldRenderHitBoxes()) {
-            VertexConsumer lines = buffers.getBuffer(RenderType.lines());
-
-            // Статичный AABB
-            AABB staticBox = ship.getWorldShipBounds()
-                    .move(-ship.getX(), -ship.getY(), -ship.getZ());
-
-            LevelRenderer.renderLineBox(
-                    pose, lines, staticBox,
-                    1.0F, 1.0F, 1.0F, 1.0F
-            );
-
-            // Вращающийся бокс
-            pose.pushPose();
-            pose.mulPose(Axis.YP.rotationDegrees(-shipYaw));
-            pose.translate(-ship.getPivot().x, -ship.getPivot().y, -ship.getPivot().z);
-
-            LevelRenderer.renderLineBox(
-                    pose, lines, ship.getLocalShipBounds(),
-                    1.0F, 1.0F, 0.0F, 1.0F
-            );
-
-            pose.popPose();
-        }
+        // Выделение блока — пока действуют трансформации корабля.
         ShipSelectionRenderer.render(
+                ship,
                 pose,
                 buffers,
                 partialTick
         );
+
+        pose.popPose();
+
+        // Хитбоксы (F3+B)
+        if (Minecraft.getInstance().getEntityRenderDispatcher().shouldRenderHitBoxes()) {
+            // Оставь существующий код хитбоксов без изменений.
+        }
+
         super.render(ship, entityYaw, partialTick, pose, buffers, light);
     }
     private void renderFluid(ShipEntity ship, BlockState state, FluidState fluid,

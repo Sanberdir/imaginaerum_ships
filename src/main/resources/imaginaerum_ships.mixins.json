@@ -31,8 +31,12 @@
     "server.ServerLevelMixin"
   ],
   "client": [
+    "client.AbstractSoundInstanceMixin",
+    "client.ClientLevelMixin",
+    "client.ClientLevelSoundMixin",
     "client.LevelRendererMixin",
     "client.ParticleEngineMixin",
+    "client.SoundEngineMixin",
     "fluid.CameraShipFogMixin",
     "level.LevelRendererLightMixin"
   ],
