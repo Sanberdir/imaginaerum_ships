@@ -7,6 +7,7 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntityTicker;
+import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.entity.TickingBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
@@ -73,10 +74,24 @@ public final class ShipPlotChunk extends LevelChunk {
                 (BlockEntityTicker<BlockEntity>) state.getTicker(shipLevel, blockEntity.getType());
 
         if (ticker == null) return;
+        BlockEntityTicker<BlockEntity> debugTicker =
+                (level, tickerPos, tickerState, be) -> {
+                    if (be.getType() == BlockEntityType.HOPPER) {
+                        System.out.println("[SHIP HOPPER TICK] " + tickerPos);
+                    }
+
+                    ticker.tick(level, tickerPos, tickerState, be);
+                };
 
         TickingBlockEntity ticking = ((LevelChunkInvoker) (Object) this)
-                .imaginaerum$createTicker(blockEntity, ticker);
+                .imaginaerum$createTicker(blockEntity, debugTicker);
 
         shipLevel.addBlockEntityTicker(ticking);
+        System.out.println(
+                "[SHIP BE] pos=" + pos
+                        + " state=" + state
+                        + " blockEntity=" + blockEntity
+                        + " ticker=" + ticker
+        );
     }
 }

@@ -7,12 +7,14 @@
     "ContainerOpenersCounterMixin",
     "CropBlockMixin",
     "PlayerShipReachMixin",
+    "ServerLevelEntityGetterMixin",
     "ShipEntityMovementMixin",
     "ShipLivingEntityAnimationMixin",
     "ShipPlayerCanFallMixin",
     "ShipPlayerEdgeMixin",
     "ShipServerPlayerCarryMixin",
     "entity.EntityInsideShipBlocksMixin",
+    "entity.EntityShipPlotInsideBlocksMixin",
     "fluid.EntityShipEyeFluidMixin",
     "fluid.EntityShipFluidMixin",
     "fluid.FlowingFluidShipMixin",
@@ -35,6 +37,7 @@
     "server.ServerLevelMixin"
   ],
   "client": [
+    "ClientLevelEntityGetterMixin",
     "ShipLocalPlayerCarryMixin",
     "client.AbstractSoundInstanceMixin",
     "client.ClientLevelMixin",
