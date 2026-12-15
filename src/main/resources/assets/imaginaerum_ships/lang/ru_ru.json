@@ -1,6 +1,7 @@
 {
   "creativetab.ships.tabs": "Imaginaerum Корабли",
   "block.imaginaerum_ships.shipyard": "Верфь",
+  "block.imaginaerum_ships.steering_wheel": "Штурвал",
   "gui.imaginaerum_ships.shipyard.title": "Верфь",
   "gui.imaginaerum_ships.shipyard.activate": "Активировать",
   "message.imaginaerum_ships.shipyard.success": "Корабль собран!",

@@ -2,6 +2,7 @@ package imaginaerum_ships.common.init.blocks.init_blocks_ships;
 
 import imaginaerum_ships.ImaginaerumShips;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.custom.ShipyardBlock;
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.custom.SteeringWheelBlock;
 import imaginaerum_ships.common.init.item.InitItemsShips;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
@@ -19,6 +20,11 @@ public class InitBlocksShips {
             DeferredRegister.createBlocks(ImaginaerumShips.MOD_ID);
     public static final DeferredBlock<Block> SHIPYARD = registerBlock("shipyard",
             () -> new ShipyardBlock(BlockBehaviour.Properties.of()
+                    .mapColor(MapColor.WOOD)
+                    .strength(2.5F)
+                    .sound(SoundType.NETHER_WOOD)));
+    public static final DeferredBlock<Block> STEERING_WHEEL = registerBlock("steering_wheel",
+            () -> new SteeringWheelBlock(BlockBehaviour.Properties.of()
                     .mapColor(MapColor.WOOD)
                     .strength(2.5F)
                     .sound(SoundType.NETHER_WOOD)));

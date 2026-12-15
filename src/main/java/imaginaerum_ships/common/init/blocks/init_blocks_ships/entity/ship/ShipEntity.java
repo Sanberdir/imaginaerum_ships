@@ -16,13 +16,11 @@ import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.resources.RegistryOps;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.util.Mth;
-import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.EntityDimensions;
-import net.minecraft.world.entity.EntityType;
-import net.minecraft.world.entity.MoverType;
-import net.minecraft.world.entity.Pose;
+import net.minecraft.world.entity.*;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.*;
@@ -54,7 +52,27 @@ public class ShipEntity extends Entity implements IEntityWithComplexSpawn {
             SynchedEntityData.defineId(ShipEntity.class, EntityDataSerializers.FLOAT);
     // Локальный хитбокс размеров корабля.
 
+    private static final EntityDataAccessor<BlockPos> HELM_WHEEL =
+            SynchedEntityData.defineId(
+                    ShipEntity.class,
+                    EntityDataSerializers.BLOCK_POS
+            );
 
+    private static final EntityDataAccessor<Optional<UUID>> PILOT_UUID =
+            SynchedEntityData.defineId(
+                    ShipEntity.class,
+                    EntityDataSerializers.OPTIONAL_UUID
+            );
+
+    private static final double PILOT_ACCELERATION = 0.0025;
+    private static final double PILOT_MAX_SPEED = 0.035;
+
+    private static final float PILOT_TURN_SPEED = 0.8F;
+
+    private static final long PILOT_INPUT_TIMEOUT = 5L;
+
+    private float pilotForwardInput;
+    private long lastHelmInputGameTime = Long.MIN_VALUE;
     // Размер корабля в локальных координатах.
     private AABB localShipBounds = new AABB(0, 0, 0, 0, 0, 0);
 
@@ -102,11 +120,282 @@ public class ShipEntity extends Entity implements IEntityWithComplexSpawn {
     private float yawTarget;
     private int yawSteps;
 
+
     public ShipEntity(EntityType<?> entityType, Level level) {
         super(entityType, level);
         rebuildShipBounds();
     }
+// ------------------------------------------------------------
+// ШТУРВАЛ
+// ------------------------------------------------------------
 
+    /**
+     * Посадить игрока за штурвал.
+     *
+     * wheelLocal — локальная позиция штурвала внутри корабля.
+     */
+    public boolean startPiloting(ServerPlayer player, BlockPos wheelLocal) {
+        if (level().isClientSide ||
+                player.level() != level() ||
+                !player.isAlive() ||
+                player.isSpectator()) {
+            return false;
+        }
+
+        Optional<UUID> currentPilot = entityData.get(PILOT_UUID);
+
+        // Другой игрок уже управляет кораблём.
+        if (currentPilot.isPresent() && !isPilot(player)) {
+            return false;
+        }
+
+        BlockState wheelState = getShipBlockState(wheelLocal);
+
+        if (!wheelState.hasProperty(HorizontalDirectionalBlock.FACING)) {
+            return false;
+        }
+
+        entityData.set(HELM_WHEEL, wheelLocal.immutable());
+        entityData.set(PILOT_UUID, Optional.of(player.getUUID()));
+
+        pilotForwardInput = 0.0F;
+        lastHelmInputGameTime = level().getGameTime();
+
+        turnSpeed = 0.0F;
+
+        updatePilotPosition(player);
+
+        return true;
+    }
+    public void updatePilotPosition(Player player) {
+        if (!isPilot(player)) return;
+
+        BlockPos wheelPos = entityData.get(HELM_WHEEL);
+        BlockState wheelState = getShipBlockState(wheelPos);
+
+        if (!wheelState.hasProperty(HorizontalDirectionalBlock.FACING)) return;
+
+        Direction facing = wheelState.getValue(HorizontalDirectionalBlock.FACING);
+
+        // Игрок стоит за штурвалом, со стороны его FACING.
+        Vec3 localPosition = new Vec3(
+                wheelPos.getX() + 0.5 + facing.getStepX() * 0.65,
+                wheelPos.getY(),
+                wheelPos.getZ() + 0.5 + facing.getStepZ() * 0.65
+        );
+
+        Vec3 worldPosition = localToWorld(localPosition);
+
+        player.setPos(
+                worldPosition.x,
+                worldPosition.y,
+                worldPosition.z
+        );
+
+        player.setDeltaMovement(Vec3.ZERO);
+    }
+    public boolean stopPiloting(Player player) {
+        if (!isPilot(player)) {
+            return false;
+        }
+
+        clearPilot();
+
+        return true;
+    }
+    private void clearPilot() {
+        entityData.set(PILOT_UUID, Optional.empty());
+        entityData.set(HELM_WHEEL, BlockPos.ZERO);
+
+        pilotForwardInput = 0.0F;
+        lastHelmInputGameTime = Long.MIN_VALUE;
+
+        turnSpeed = 0.0F;
+    }
+    /**
+     * Разрешаем только одного игрока за штурвалом.
+     */
+    @Override
+    protected boolean canAddPassenger(Entity passenger) {
+        return passenger instanceof Player && getPassengers().isEmpty();
+    }
+
+    /**
+     * Позиция игрока на штурвале.
+     */
+    @Override
+    public Vec3 getPassengerRidingPosition(Entity passenger) {
+        if (passenger == getFirstPassenger()) {
+            BlockPos wheel = entityData.get(HELM_WHEEL);
+
+            Vec3 localPosition = new Vec3(
+                    wheel.getX() + 0.5,
+                    wheel.getY() + 1.0,
+                    wheel.getZ() + 0.5
+            );
+
+            return localToWorld(localPosition);
+        }
+
+        return super.getPassengerRidingPosition(passenger);
+    }
+
+    /**
+     * Место, куда игрок спешится.
+     */
+    @Override
+    public Vec3 getDismountLocationForPassenger(LivingEntity passenger) {
+        if (passenger != getFirstPassenger()) {
+            return super.getDismountLocationForPassenger(passenger);
+        }
+
+        BlockPos wheel = entityData.get(HELM_WHEEL);
+        BlockState wheelState = getShipBlockState(wheel);
+
+        Direction facing = wheelState.hasProperty(HorizontalDirectionalBlock.FACING)
+                ? wheelState.getValue(HorizontalDirectionalBlock.FACING)
+                : Direction.SOUTH;
+
+        Vec3 localPosition = new Vec3(
+                wheel.getX() + 0.5 + facing.getStepX() * 0.9,
+                wheel.getY() + 1.0,
+                wheel.getZ() + 0.5 + facing.getStepZ() * 0.9
+        );
+
+        return localToWorld(localPosition);
+    }
+
+    /**
+     * Сбрасываем управление при выходе игрока.
+     */
+    @Override
+    protected void removePassenger(Entity passenger) {
+        boolean wasPilot = passenger == getFirstPassenger();
+
+        super.removePassenger(passenger);
+
+        if (wasPilot) {
+            pilotForwardInput = 0.0F;
+            setTurnSpeed(0.0F);
+            lastHelmInputGameTime = Long.MIN_VALUE;
+
+            if (!level().isClientSide) {
+                entityData.set(HELM_WHEEL, BlockPos.ZERO);
+            }
+        }
+    }
+
+    /**
+     * Принимает команды с клиента.
+     */
+    public void applyHelmInput(
+            ServerPlayer player,
+            boolean forward,
+            byte turn
+    ) {
+        if (level().isClientSide || !isPilot(player)) {
+            return;
+        }
+
+        pilotForwardInput = forward ? 1.0F : 0.0F;
+
+        turnSpeed = Mth.clamp((int) turn, -1, 1)
+                * PILOT_TURN_SPEED;
+
+        lastHelmInputGameTime = level().getGameTime();
+    }
+
+    /**
+     * Добавляет движение вперёд в направлении носа корабля.
+     */
+    private void tickPilotDrive() {
+        if (!(level() instanceof ServerLevel serverLevel)) {
+            return;
+        }
+
+        Optional<UUID> pilotId = entityData.get(PILOT_UUID);
+
+        if (pilotId.isEmpty()) {
+            pilotForwardInput = 0.0F;
+            turnSpeed = 0.0F;
+            return;
+        }
+
+        ServerPlayer pilot = serverLevel.players().stream()
+                .filter(p -> p.getUUID().equals(pilotId.get()))
+                .findFirst()
+                .orElse(null);
+
+        if (pilot == null ||
+                !pilot.isAlive() ||
+                pilot.isSpectator()) {
+            clearPilot();
+            return;
+        }
+
+        BlockPos wheelPos = entityData.get(HELM_WHEEL);
+
+        BlockState wheelState = getShipBlockState(wheelPos);
+
+        if (!wheelState.hasProperty(HorizontalDirectionalBlock.FACING)) {
+            clearPilot();
+            return;
+        }
+
+        long now = level().getGameTime();
+
+        if (lastHelmInputGameTime == Long.MIN_VALUE ||
+                now - lastHelmInputGameTime > PILOT_INPUT_TIMEOUT) {
+
+            pilotForwardInput = 0.0F;
+            turnSpeed = 0.0F;
+        }
+
+        if (pilotForwardInput <= 0.0F) {
+            return;
+        }
+
+        Direction facing = wheelState.getValue(
+                HorizontalDirectionalBlock.FACING
+        );
+
+        // Локальное направление штурвала.
+        double localX = -facing.getStepX();
+        double localZ = -facing.getStepZ();
+
+        // Переводим направление в мировое с учётом yaw корабля.
+        double radians = Math.toRadians(getShipYaw());
+
+        double cos = Math.cos(radians);
+        double sin = Math.sin(radians);
+
+        Vec3 forward = new Vec3(
+                localX * cos - localZ * sin,
+                0.0,
+                localX * sin + localZ * cos
+        );
+
+        Vec3 velocity = getDeltaMovement().add(
+                forward.scale(PILOT_ACCELERATION)
+        );
+
+        double horizontalSpeed = Math.sqrt(
+                velocity.x * velocity.x +
+                        velocity.z * velocity.z
+        );
+
+        if (horizontalSpeed > PILOT_MAX_SPEED) {
+            double scale = PILOT_MAX_SPEED / horizontalSpeed;
+
+            velocity = new Vec3(
+                    velocity.x * scale,
+                    velocity.y,
+                    velocity.z * scale
+            );
+        }
+
+        setDeltaMovement(velocity);
+    }
     // ---------------------------------------------------------------- поворот
 
     public float getShipYaw()  { return yaw; }
@@ -689,14 +978,36 @@ public class ShipEntity extends Entity implements IEntityWithComplexSpawn {
             return;
         }
 
+        tickPilotDrive();
+
         if (turnSpeed != 0.0F) {
             setShipYaw(yaw + turnSpeed);
         }
+
         tickBuoyancy();
+        updatePilotPositionServer();
         tickDripstones();
+        tickPilotDrive();
         flushSync();
     }
+    private void updatePilotPositionServer() {
+        if (!(level() instanceof ServerLevel serverLevel)) {
+            return;
+        }
 
+        Optional<UUID> pilotId = entityData.get(PILOT_UUID);
+
+        if (pilotId.isEmpty()) {
+            return;
+        }
+
+        for (ServerPlayer player : serverLevel.players()) {
+            if (player.getUUID().equals(pilotId.get())) {
+                updatePilotPosition(player);
+                return;
+            }
+        }
+    }
     private int dripstoneTickCounter = 0;
 
     /**
@@ -794,6 +1105,27 @@ public class ShipEntity extends Entity implements IEntityWithComplexSpawn {
     @Override
     protected void defineSynchedData(SynchedEntityData.Builder builder) {
         builder.define(YAW, 0.0F);
+        builder.define(HELM_WHEEL, BlockPos.ZERO);
+        builder.define(PILOT_UUID, Optional.empty());
+    }
+    public boolean isPilot(Player player) {
+        return entityData.get(PILOT_UUID)
+                .filter(player.getUUID()::equals)
+                .isPresent();
+    }
+    @Nullable
+    public static ShipEntity findPilotingShip(Player player) {
+        for (ShipPlot plot : ShipPlotManager.get(player.level()).getAllPlots()) {
+            ShipEntity ship = plot.getShip();
+
+            if (ship != null &&
+                    !ship.isRemoved() &&
+                    ship.isPilot(player)) {
+                return ship;
+            }
+        }
+
+        return null;
     }
 
     @Override

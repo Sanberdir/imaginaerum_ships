@@ -5,6 +5,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.world.level.GameRules;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.CropBlock;
 import net.minecraft.world.level.block.GrassBlock;
@@ -34,16 +35,37 @@ public final class ShipPlotTickHandler {
 
     @SubscribeEvent
     public static void onLevelTick(LevelTickEvent.Post event) {
-        if (!(event.getLevel() instanceof ServerLevel level)) return;
 
-        int randomTickSpeed = level.getGameRules().getInt(GameRules.RULE_RANDOMTICKING);
-        if (randomTickSpeed <= 0) return;
+        if (!(event.getLevel() instanceof ServerLevel level)) {
+            return;
+        }
+
+        int randomTickSpeed = level.getGameRules()
+                .getInt(GameRules.RULE_RANDOMTICKING);
+
+        if (randomTickSpeed <= 0) {
+            return;
+        }
 
         ShipPlotManager manager = ShipPlotManager.get(level);
 
         for (ShipPlot plot : manager.getAllPlots()) {
+
+            // Не допускаем повторной обработки plot за один игровой тик.
+            if (!plot.beginTick()) {
+                continue;
+            }
+
             for (ShipPlotChunk chunk : plot.getAllChunks()) {
-                tickRandomBlocks(level, plot, chunk, randomTickSpeed);
+
+                // Только random ticks.
+                // BlockEntity здесь НЕ обновляем!
+                tickRandomBlocks(
+                        level,
+                        plot,
+                        chunk,
+                        randomTickSpeed
+                );
             }
         }
     }

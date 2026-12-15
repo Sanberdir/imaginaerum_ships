@@ -20,5 +20,6 @@ public class TabShips {
                     .title(Component.translatable("creativetab.ships.tabs"))
                     .displayItems((itemDisplayParameters, output) -> {
                         output.accept(InitBlocksShips.SHIPYARD);
+                        output.accept(InitBlocksShips.STEERING_WHEEL);
                     }).build());
 }

@@ -36,7 +36,21 @@ public final class ShipPlot {
     private final int minChunkZ;
 
     private final Map<Long, ShipPlotChunk> chunks = new ConcurrentHashMap<>();
+    private long lastTickedGameTime = Long.MIN_VALUE;
 
+    /**
+     * Гарантирует не более одного обновления за игровой тик.
+     */
+    public boolean beginTick() {
+        long gameTime = level.getGameTime();
+
+        if (lastTickedGameTime == gameTime) {
+            return false;
+        }
+
+        lastTickedGameTime = gameTime;
+        return true;
+    }
     public ShipPlot(Level level, ShipEntity ship, int index, int offsetX, int offsetZ) {
         this.level = level;
         this.ship = ship;

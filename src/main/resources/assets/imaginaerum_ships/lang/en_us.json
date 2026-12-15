@@ -1,6 +1,7 @@
 {
     "creativetab.ships.tabs": "Imaginaerum Ships",
     "block.imaginaerum_ships.shipyard": "Shipyard",
+    "block.imaginaerum_ships.steering_wheel": "Steering wheel",
     "gui.imaginaerum_ships.shipyard.title": "Shipyard",
     "gui.imaginaerum_ships.shipyard.activate": "Activate",
     "message.imaginaerum_ships.shipyard.success": "Ship assembled!",
