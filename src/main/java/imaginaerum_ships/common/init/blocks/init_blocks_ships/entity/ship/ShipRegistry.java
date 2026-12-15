@@ -38,12 +38,19 @@ public final class ShipRegistry {
             SHIPS.computeIfAbsent(event.getLevel(), level -> new CopyOnWriteArrayList<>()).addIfAbsent(ship);
         }
     }
-    /**
-     * Возвращает корабли, чьи мировые swept bounds пересекаются
-     * с указанной областью.
-     *
-     * Не использует Entity.getBoundingBox() корабля.
-     */
+    @Nullable
+    public static ShipEntity findByUUID(Level level, java.util.UUID uuid) {
+        List<ShipEntity> list = SHIPS.get(level);
+        if (list == null || list.isEmpty()) return null;
+
+        for (ShipEntity ship : list) {
+            if (!ship.isRemoved() && ship.getUUID().equals(uuid)) {
+                return ship;
+            }
+        }
+
+        return null;
+    }
     public static List<ShipEntity> intersecting(Level level, AABB bounds) {
         List<ShipEntity> registered = SHIPS.get(level);
 
