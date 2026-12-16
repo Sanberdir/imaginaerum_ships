@@ -20,7 +20,9 @@ public class ShipRespawnSavedData extends SavedData {
     public record RespawnPoint(UUID shipId, BlockPos localBedPos) {}
 
     public static ShipRespawnSavedData get(ServerLevel level) {
-        return level.getDataStorage().computeIfAbsent(
+        ServerLevel storageLevel = level.getServer().overworld();
+
+        return storageLevel.getDataStorage().computeIfAbsent(
                 new Factory<>(
                         ShipRespawnSavedData::new,
                         ShipRespawnSavedData::load,

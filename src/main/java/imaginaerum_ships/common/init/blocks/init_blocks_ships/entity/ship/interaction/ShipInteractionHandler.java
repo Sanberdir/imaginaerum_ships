@@ -1,5 +1,6 @@
 package imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.interaction;
 
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.ShipBlockEntityUpdatePayload;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.ShipBlockUpdatePayload;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.ShipEntity;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.place.ShipPlacePayload;
@@ -119,6 +120,29 @@ public final class ShipInteractionHandler {
                 // Ванильное взаимодействие с блоком без предмета.
                 if (stack.isEmpty()
                         || itemResult == ItemInteractionResult.PASS_TO_DEFAULT_BLOCK_INTERACTION) {
+
+                    // Кровать на корабле устанавливает точку возрождения
+                    // непосредственно в координатах ShipPlot.
+                    if (clicked.is(BlockTags.BEDS)
+                            && level.dimensionType().bedWorks()) {
+
+                        player.setRespawnPosition(
+                                level.dimension(),
+                                plotPos,
+                                player.getYRot(),
+                                false,
+                                true
+                        );
+                        System.out.println(
+                                "[SHIP RESPAWN] SET"
+                                        + " player=" + player.getGameProfile().getName()
+                                        + " ship=" + ship.getId()
+                                        + " bed=" + plotPos
+                                        + " yaw=" + player.getYRot()
+                        );
+                        player.swing(hand, true);
+                        return;
+                    }
 
                     InteractionResult blockResult = clicked.useWithoutItem(
                             level,
@@ -362,4 +386,34 @@ public final class ShipInteractionHandler {
                 new ShipBlockUpdatePayload(ship.getId(), pos, state)
         );
     }
+
+    public static void handleBlockEntityUpdate(
+            ShipBlockEntityUpdatePayload payload,
+            IPayloadContext ctx
+    ) {
+        if (ctx.player().level().getEntity(payload.shipId())
+                instanceof ShipEntity ship) {
+
+            ship.applyServerBlockEntity(
+                    payload.pos(),
+                    payload.tag()
+            );
+        }
+    }
+
+    public static void broadcastBlockEntity(
+            ShipEntity ship,
+            BlockPos pos,
+            net.minecraft.nbt.CompoundTag tag
+    ) {
+        PacketDistributor.sendToPlayersTrackingEntity(
+                ship,
+                new ShipBlockEntityUpdatePayload(
+                        ship.getId(),
+                        pos.immutable(),
+                        tag.copy()
+                )
+        );
+    }
+
 }

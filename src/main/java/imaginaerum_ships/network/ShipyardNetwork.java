@@ -46,6 +46,19 @@ public final class ShipyardNetwork {
                 ShipyardNetwork::handleAssemble
         );
 
+        registrar.playToClient(
+                ShipBlockEntityUpdatePayload.TYPE,
+                ShipBlockEntityUpdatePayload.STREAM_CODEC,
+                (payload, context) -> {
+                    context.enqueueWork(() ->
+                            ShipInteractionHandler.handleBlockEntityUpdate(
+                                    payload,
+                                    context
+                            )
+                    );
+                }
+        );
+
         registrar.playToServer(
                 ShipBreakPayload.TYPE,
                 ShipBreakPayload.STREAM_CODEC,

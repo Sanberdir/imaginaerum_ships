@@ -26,6 +26,7 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.*;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -68,7 +69,10 @@ public class ShipEntity extends Entity implements IEntityWithComplexSpawn {
     private static final double PILOT_MAX_SPEED = 0.035;
 
     private static final float PILOT_TURN_SPEED = 0.8F;
+    private static final int BLOCK_ENTITY_SYNC_INTERVAL = 2;
 
+    private final Map<BlockPos, CompoundTag> lastSyncedBlockEntities =
+            new HashMap<>();
     private static final long PILOT_INPUT_TIMEOUT = 5L;
 
     private float pilotForwardInput;
@@ -167,6 +171,65 @@ public class ShipEntity extends Entity implements IEntityWithComplexSpawn {
 
         return true;
     }
+
+    private void flushBlockEntitySync() {
+        if (level().isClientSide || plot == null) {
+            return;
+        }
+
+        // Проверяем содержимое BlockEntity раз в два игровых тика.
+        if (tickCount % BLOCK_ENTITY_SYNC_INTERVAL != 0) {
+            return;
+        }
+
+        Set<BlockPos> currentPositions = new HashSet<>();
+
+        for (ShipBlock block : blocks.values()) {
+            BlockPos localPos = block.pos();
+
+            if (!block.state().hasBlockEntity()) {
+                continue;
+            }
+
+            BlockEntity be = getShipBlockEntity(localPos);
+
+            if (be == null || be.isRemoved()) {
+                continue;
+            }
+
+            currentPositions.add(localPos);
+
+            CompoundTag currentTag =
+                    be.saveWithFullMetadata(level().registryAccess());
+
+            CompoundTag previousTag =
+                    lastSyncedBlockEntities.get(localPos);
+
+            // Не отправляем пакет, если данные не изменились.
+            if (previousTag != null && previousTag.equals(currentTag)) {
+                continue;
+            }
+
+            CompoundTag snapshot = currentTag.copy();
+
+            lastSyncedBlockEntities.put(
+                    localPos.immutable(),
+                    snapshot
+            );
+
+            ShipInteractionHandler.broadcastBlockEntity(
+                    this,
+                    localPos,
+                    snapshot
+            );
+        }
+
+        // Удаляем записи о BlockEntity, которых больше нет.
+        lastSyncedBlockEntities.keySet().removeIf(
+                pos -> !currentPositions.contains(pos)
+        );
+    }
+
     public void updatePilotPosition(Player player) {
         if (!isPilot(player)) return;
 
@@ -988,7 +1051,9 @@ public class ShipEntity extends Entity implements IEntityWithComplexSpawn {
         updatePilotPositionServer();
         tickDripstones();
         tickPilotDrive();
+
         flushSync();
+        flushBlockEntitySync();
     }
     private void updatePilotPositionServer() {
         if (!(level() instanceof ServerLevel serverLevel)) {
@@ -1009,6 +1074,46 @@ public class ShipEntity extends Entity implements IEntityWithComplexSpawn {
         }
     }
     private int dripstoneTickCounter = 0;
+
+    public void applyServerBlockEntity(
+            BlockPos local,
+            CompoundTag tag
+    ) {
+        if (plot == null || !plot.canHold(local)) {
+            return;
+        }
+
+        BlockPos plotPos = plot.toPlot(local);
+
+        plot.ensureChunksAround(plotPos);
+
+        ShipPlotChunk chunk = plot.getOrCreateChunk(
+                plotPos.getX() >> 4,
+                plotPos.getZ() >> 4
+        );
+
+        BlockState state = chunk.getBlockState(plotPos);
+
+        if (!state.hasBlockEntity()) {
+            return;
+        }
+
+        // Если BlockEntity ещё не создана, создаём её.
+        BlockEntity be = chunk.getBlockEntity(
+                plotPos,
+                LevelChunk.EntityCreationType.IMMEDIATE
+        );
+
+        if (be == null || be.isRemoved()) {
+            return;
+        }
+
+        // Загружаем актуальные серверные данные.
+        be.loadWithComponents(
+                tag.copy(),
+                level().registryAccess()
+        );
+    }
 
     /**
      * В plot'е нет случайных тиков, поэтому капельник наполняет котёл здесь.
@@ -1240,6 +1345,7 @@ public class ShipEntity extends Entity implements IEntityWithComplexSpawn {
     }
     @Override
     protected void readAdditionalSaveData(CompoundTag tag) {
+        lastSyncedBlockEntities.clear();
         lightDirty = true;
         detachPlot();
         blocks.clear();

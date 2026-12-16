@@ -11,6 +11,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.tags.BlockTags;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
@@ -77,54 +78,70 @@ public abstract class ServerPlayerShipSleepMixin extends Entity {
             boolean sendMessage,
             org.spongepowered.asm.mixin.injection.callback.CallbackInfo ci
     ) {
-        ServerLevel level = serverLevel();
-        ShipRespawnSavedData data = ShipRespawnSavedData.get(level);
+        UUID playerId = getUUID();
 
-        // Удаляем предыдущую запись.
-        if (imaginaerum$respawnPoint != null) {
-            data.remove(imaginaerum$respawnPoint);
-            imaginaerum$respawnPoint = null;
+        // Единое хранилище в Overworld.
+        ShipRespawnSavedData data = ShipRespawnSavedData.get(serverLevel());
+
+        // Удаляем предыдущую привязку игрока.
+        data.remove(playerId);
+
+        // Сброс точки оставляем ванильному Minecraft.
+        if (bedPos == null) {
+            return;
         }
 
-        // Сброс точки возрождения остаётся ванильным.
-        if (bedPos == null) return;
+        // Важно: используем именно измерение переданной точки.
+        ServerPlayer player = (ServerPlayer) (Object) this;
+        ServerLevel targetLevel = player.server.getLevel(dimension);
+
+        if (targetLevel == null) {
+            return;
+        }
 
         ShipPlot plot = ShipPlotManager.findPlot(
-                level,
+                targetLevel,
                 bedPos.getX(),
                 bedPos.getZ()
         );
 
-        if (plot == null) return;
+        if (plot == null) {
+            return;
+        }
 
         ShipEntity ship = plot.getShip();
 
-        if (ship.isRemoved()) return;
+        if (ship == null
+                || ship.isRemoved()
+                || ship.getPlot() != plot) {
+            return;
+        }
 
-        // Сохраняем координаты кровати относительно самого корабля.
         BlockPos localBedPos = plot.toLocal(bedPos);
 
-        UUID trackingId = UUID.randomUUID();
+        if (!plot.canHold(localBedPos)
+                || !ship.getShipBlockState(localBedPos).is(BlockTags.BEDS)) {
+            return;
+        }
 
+        // Ключ — постоянный UUID игрока.
         data.put(
-                trackingId,
+                playerId,
                 ship.getUUID(),
-                localBedPos
+                localBedPos.immutable()
         );
-
-        imaginaerum$respawnPoint = trackingId;
 
         boolean samePosition =
                 bedPos.equals(respawnPosition)
                         && dimension.equals(respawnDimension);
 
-        respawnPosition = bedPos;
+        respawnPosition = bedPos.immutable();
         respawnDimension = dimension;
         respawnAngle = angle;
         respawnForced = forced;
 
         if (sendMessage && !samePosition) {
-            ((ServerPlayer) (Object) this).sendSystemMessage(
+            player.sendSystemMessage(
                     Component.translatable("block.minecraft.set_spawn")
             );
         }

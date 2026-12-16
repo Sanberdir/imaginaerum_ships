@@ -1,4 +1,5 @@
 {
+  "refmap": "imaginaerum_ships.refmap.json",
   "required": true,
   "minVersion": "0.8",
   "package": "imaginaerum_ships.mixin",
@@ -16,7 +17,6 @@
     "entity.EntityInsideShipBlocksMixin",
     "entity.EntityShipPlotInsideBlocksMixin",
     "entity.sleep.LivingEntityShipSleepMixin",
-    "entity.sleep.ServerPlayerShipSleepMixin",
     "fluid.EntityShipEyeFluidMixin",
     "fluid.EntityShipFluidMixin",
     "fluid.FlowingFluidShipMixin",
@@ -35,6 +35,7 @@
     "projectile.AbstractArrowMixin",
     "projectile.BlockGetterMixin",
     "projectile.ClipContextAccessor",
+    "respawn.ServerPlayerRespawnMixin",
     "server.PlayerListBroadcastMixin",
     "server.ServerLevelMixin"
   ],
