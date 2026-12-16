@@ -37,7 +37,30 @@ public final class ShipCollisionSupport {
         entity.setOnGround(true);
         entity.resetFallDistance();
     }
+    public static boolean isOnClimbableShip(Entity entity) {
+        if (entity.noPhysics || entity.isSpectator()) {
+            return false;
+        }
 
+        AABB search = entity.getBoundingBox().inflate(0.5);
+
+        for (ShipEntity ship : ShipRegistry.intersecting(entity.level(), search)) {
+            if (ship.isRemoved()) continue;
+
+            net.minecraft.world.phys.Vec3 localPos =
+                    ship.worldToLocal(entity.position());
+
+            net.minecraft.core.BlockPos localBlockPos =
+                    net.minecraft.core.BlockPos.containing(localPos);
+
+            if (ship.getShipBlockState(localBlockPos)
+                    .is(net.minecraft.tags.BlockTags.CLIMBABLE)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
     public static ShipEntity getTrackingShip(Entity entity) {
         ShipCollisionState.TrackingState state = ShipCollisionState.get(entity);
         return ShipCollisionState.getShip(entity, state);

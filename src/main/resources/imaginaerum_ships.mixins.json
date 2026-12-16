@@ -16,6 +16,7 @@
     "ShipServerPlayerCarryMixin",
     "entity.EntityInsideShipBlocksMixin",
     "entity.EntityShipPlotInsideBlocksMixin",
+    "entity.LivingEntityMixin",
     "entity.sleep.LivingEntityShipSleepMixin",
     "fluid.EntityShipEyeFluidMixin",
     "fluid.EntityShipFluidMixin",
