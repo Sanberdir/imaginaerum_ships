@@ -133,13 +133,6 @@ public final class ShipInteractionHandler {
                                 false,
                                 true
                         );
-                        System.out.println(
-                                "[SHIP RESPAWN] SET"
-                                        + " player=" + player.getGameProfile().getName()
-                                        + " ship=" + ship.getId()
-                                        + " bed=" + plotPos
-                                        + " yaw=" + player.getYRot()
-                        );
                         player.swing(hand, true);
                         return;
                     }
