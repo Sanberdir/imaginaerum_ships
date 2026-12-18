@@ -4,6 +4,7 @@ import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.ShipEn
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.ShipRegistry;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.collision.ShipOrientedBox;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
@@ -18,6 +19,10 @@ public final class ShipCollisionPushOut {
     private ShipCollisionPushOut() {}
 
     public static void pushOutOfShips(Entity entity) {
+        if (entity instanceof ItemEntity) {
+            return;
+        }
+
         if (entity.noPhysics || entity.isSpectator() || entity.isPassenger()) {
             return;
         }

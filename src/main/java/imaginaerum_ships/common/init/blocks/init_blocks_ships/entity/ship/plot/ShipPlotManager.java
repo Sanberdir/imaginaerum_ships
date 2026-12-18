@@ -137,8 +137,10 @@ public final class ShipPlotManager {
         if (plot == null) return null;
 
         ShipEntity ship = plot.getShip();
-        if (ship.isRemoved()) return null;
 
+        if (ship == null || ship.isRemoved()) {
+            return null;
+        }
         return ship.plotToWorld(new Vec3(x, y, z));
     }
 }

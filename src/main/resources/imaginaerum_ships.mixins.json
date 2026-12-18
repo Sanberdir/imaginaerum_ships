@@ -7,6 +7,7 @@
   "mixins": [
     "ContainerOpenersCounterMixin",
     "CropBlockMixin",
+    "ExplosionAccessor",
     "PlayerShipReachMixin",
     "ServerLevelEntityGetterMixin",
     "ServerLevelParticleMixin",
@@ -16,6 +17,7 @@
     "ShipPlayerEdgeMixin",
     "ShipServerPlayerCarryMixin",
     "client.ServerLevelGameEventMixin",
+    "common.ServerLevelEntityKickMixin",
     "entity.EntityInsideShipBlocksMixin",
     "entity.EntityShipPlotInsideBlocksMixin",
     "entity.HangingEntityAccessor",
