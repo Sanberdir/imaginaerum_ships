@@ -37,7 +37,9 @@ public final class ShipPlot {
 
     private final Map<Long, ShipPlotChunk> chunks = new ConcurrentHashMap<>();
     private long lastTickedGameTime = Long.MIN_VALUE;
-
+    public boolean containsPlotPos(BlockPos plotPos) {
+        return ownsChunk(plotPos.getX() >> 4, plotPos.getZ() >> 4);
+    }
     /**
      * Гарантирует не более одного обновления за игровой тик.
      */

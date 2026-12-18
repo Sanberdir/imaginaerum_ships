@@ -3,11 +3,13 @@ package imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.colli
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.ShipEntity;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.plot.ShipPlot;
 import net.minecraft.core.BlockPos;
+import net.minecraft.tags.BlockTags;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.level.block.SoundType;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.gameevent.GameEvent;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.CollisionContext;
@@ -205,7 +207,9 @@ public final class ShipCollisionStepHandler {
         state.stepProgress = 0.0;
         BlockState below = getBlockUnderFeet(ship, state.localPosition);
         if (below.isAir()) return;
-
+        if (!below.is(BlockTags.OCCLUDES_VIBRATION_SIGNALS)) { // шерсть глушит шаги
+            entity.gameEvent(GameEvent.STEP);
+        }
         SoundType sound = below.getSoundType();
         entity.playSound(
                 sound.getStepSound(),

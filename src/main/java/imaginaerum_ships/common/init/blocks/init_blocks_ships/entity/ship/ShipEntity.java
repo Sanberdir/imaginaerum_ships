@@ -27,6 +27,8 @@ import net.minecraft.world.level.block.*;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.gameevent.GameEventListener;
+import net.minecraft.world.level.gameevent.vibrations.VibrationSystem;
 import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -1017,6 +1019,51 @@ public class ShipEntity extends Entity implements IEntityWithComplexSpawn {
             rebuildShipBounds();
         }
     }
+    private void debugDumpPlotBlockEntities() {
+        if (plot == null || !(level() instanceof ServerLevel serverLevel)) return;
+
+        int total = 0;
+
+        for (ShipPlotChunk chunk : plot.getAllChunks()) {
+            for (BlockEntity be : new ArrayList<>(chunk.getBlockEntities().values())) {
+                total++;
+
+                BlockState state = be.getBlockState();
+                String listenerInfo = "нет";
+
+                if (state.getBlock() instanceof EntityBlock entityBlock) {
+                    GameEventListener listener = entityBlock.getListener(serverLevel, be);
+                    if (listener != null) {
+                        listenerInfo = listener.getClass().getName()
+                                + " mode=" + listener.getDeliveryMode()
+                                + " radius=" + listener.getListenerRadius();
+                    }
+                }
+
+            }
+        }
+
+    }
+    private void tickVibrationSystems() {
+        if (plot == null || !(level() instanceof ServerLevel)) return;
+
+        for (ShipPlotChunk chunk : plot.getAllChunks()) {
+            for (BlockEntity be : new ArrayList<>(chunk.getBlockEntities().values())) {
+                if (be.isRemoved() || !(be instanceof VibrationSystem vs)) continue;
+
+                VibrationSystem.Data data = vs.getVibrationData();
+                boolean hadVibration = data.getCurrentVibration() != null;
+
+                VibrationSystem.Ticker.tick(
+                        level(),
+                        data,
+                        new PlotVibrationUser(vs.getVibrationUser())
+                );
+
+                boolean hasVibration = data.getCurrentVibration() != null;
+            }
+        }
+    }
     @Override
     public void tick() {
         beginShipBoundsTick();
@@ -1050,6 +1097,7 @@ public class ShipEntity extends Entity implements IEntityWithComplexSpawn {
         tickBuoyancy();
         updatePilotPositionServer();
         tickDripstones();
+        tickVibrationSystems();
         tickPilotDrive();
 
         flushSync();
