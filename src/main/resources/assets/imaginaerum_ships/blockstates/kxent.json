@@ -1,0 +1,116 @@
+
+{
+  "variants": {
+    "facing=up,rotation=0,rope=false": {
+      "model": "imaginaerum_ships:block/kxent"
+    },
+    "facing=up,rotation=0,rope=true": {
+      "model": "imaginaerum_ships:block/kxent_rope"
+    },
+    "facing=up,rotation=4,rope=false": {
+      "model": "imaginaerum_ships:block/kxent",
+      "y": 90
+    },
+    "facing=up,rotation=4,rope=true": {
+      "model": "imaginaerum_ships:block/kxent_rope",
+      "y": 90
+    },
+    "facing=up,rotation=8,rope=false": {
+      "model": "imaginaerum_ships:block/kxent",
+      "y": 180
+    },
+    "facing=up,rotation=8,rope=true": {
+      "model": "imaginaerum_ships:block/kxent_rope",
+      "y": 180
+    },
+    "facing=up,rotation=12,rope=false": {
+      "model": "imaginaerum_ships:block/kxent",
+      "y": 270
+    },
+    "facing=up,rotation=12,rope=true": {
+      "model": "imaginaerum_ships:block/kxent_rope",
+      "y": 270
+    },
+
+    "facing=down,rotation=0,rope=false": {
+      "model": "imaginaerum_ships:block/kxent",
+      "x": 180
+    },
+    "facing=down,rotation=0,rope=true": {
+      "model": "imaginaerum_ships:block/kxent_rope",
+      "x": 180
+    },
+    "facing=down,rotation=4,rope=false": {
+      "model": "imaginaerum_ships:block/kxent",
+      "x": 180,
+      "y": 90
+    },
+    "facing=down,rotation=4,rope=true": {
+      "model": "imaginaerum_ships:block/kxent_rope",
+      "x": 180,
+      "y": 90
+    },
+    "facing=down,rotation=8,rope=false": {
+      "model": "imaginaerum_ships:block/kxent",
+      "x": 180,
+      "y": 180
+    },
+    "facing=down,rotation=8,rope=true": {
+      "model": "imaginaerum_ships:block/kxent_rope",
+      "x": 180,
+      "y": 180
+    },
+    "facing=down,rotation=12,rope=false": {
+      "model": "imaginaerum_ships:block/kxent",
+      "x": 180,
+      "y": 270
+    },
+    "facing=down,rotation=12,rope=true": {
+      "model": "imaginaerum_ships:block/kxent_rope",
+      "x": 180,
+      "y": 270
+    },
+
+    "facing=north,rotation=0,rope=false": {
+      "model": "imaginaerum_ships:block/kxent",
+      "x": 90
+    },
+    "facing=north,rotation=0,rope=true": {
+      "model": "imaginaerum_ships:block/kxent_rope",
+      "x": 90
+    },
+
+    "facing=south,rotation=0,rope=false": {
+      "model": "imaginaerum_ships:block/kxent",
+      "x": 90,
+      "y": 180
+    },
+    "facing=south,rotation=0,rope=true": {
+      "model": "imaginaerum_ships:block/kxent_rope",
+      "x": 90,
+      "y": 180
+    },
+
+    "facing=east,rotation=0,rope=false": {
+      "model": "imaginaerum_ships:block/kxent",
+      "x": 90,
+      "y": 90
+    },
+    "facing=east,rotation=0,rope=true": {
+      "model": "imaginaerum_ships:block/kxent_rope",
+      "x": 90,
+      "y": 90
+    },
+
+    "facing=west,rotation=0,rope=false": {
+      "model": "imaginaerum_ships:block/kxent",
+      "x": 90,
+      "y": 270
+    },
+    "facing=west,rotation=0,rope=true": {
+      "model": "imaginaerum_ships:block/kxent_rope",
+      "x": 90,
+      "y": 270
+    }
+  }
+}
