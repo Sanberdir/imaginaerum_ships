@@ -58,17 +58,11 @@ public class KxentBlock extends Block {
             // Нижнее основание
             Block.box(3, 0, 5, 13, 1, 11),
 
-            // Центральная стойка
+            // Центральная ножка
             Block.box(6.5, 1, 7, 9.5, 5, 9),
 
-            // Центральная верхняя часть
-            Block.box(6, 5, 6.5, 10, 8, 9.5),
-
-            // Правый рог
-            Block.box(9, 4, 6.5, 16, 8, 9.5),
-
-            // Левый рог
-            Block.box(0, 4, 6.5, 7, 8, 9.5)
+            // Верхняя часть с рогами
+            Block.box(0, 4, 6.5, 16, 8, 9.5)
     );
     // Кэш форм для разных FACING и ROTATION
     private static final Map<Integer, VoxelShape> ROTATED_SHAPES =

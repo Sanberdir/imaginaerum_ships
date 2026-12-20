@@ -1,0 +1,32 @@
+{
+	"format_version": "1.9.0",
+	"credit": "Made with Blockbench",
+	"textures": {
+		"77": "imaginaerum_ships:item/rope_segment",
+		"particle": "imaginaerum_ships:item/rope_segment"
+	},
+	"elements": [
+		{
+			"from": [1, 0, 0],
+			"to": [15, 3, 3],
+			"rotation": {"angle": 0, "axis": "y", "origin": [8, 1.5, 1.5]},
+			"faces": {
+				"north": {"uv": [0, 0, 14, 3], "texture": "#77"},
+				"east": {"uv": [0, 0, 3, 3], "texture": "#77"},
+				"south": {"uv": [0, 0, 14, 3], "texture": "#77"},
+				"west": {"uv": [0, 0, 3, 3], "texture": "#77"},
+				"up": {"uv": [0, 0, 14, 3], "texture": "#77"},
+				"down": {"uv": [0, 0, 14, 3], "texture": "#77"}
+			}
+		}
+	],
+	"groups": [
+		{
+			"name": "rope_segment",
+			"origin": [8, 8, 8],
+			"scope": 0,
+			"color": 0,
+			"children": [0]
+		}
+	]
+}

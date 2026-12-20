@@ -1,0 +1,32 @@
+{
+	"format_version": "1.9.0",
+	"credit": "Made with Blockbench",
+	"textures": {
+		"78": "imaginaerum_ships:item/rope_joint",
+		"particle": "imaginaerum_ships:item/rope_joint"
+	},
+	"elements": [
+		{
+			"from": [0, 0, 0],
+			"to": [4, 4, 4],
+			"rotation": {"angle": 0, "axis": "y", "origin": [2, 2, 2]},
+			"faces": {
+				"north": {"uv": [0, 0, 4, 4], "texture": "#78"},
+				"east": {"uv": [0, 0, 4, 4], "texture": "#78"},
+				"south": {"uv": [0, 0, 4, 4], "texture": "#78"},
+				"west": {"uv": [0, 0, 4, 4], "texture": "#78"},
+				"up": {"uv": [0, 0, 4, 4], "texture": "#78"},
+				"down": {"uv": [0, 0, 4, 4], "texture": "#78"}
+			}
+		}
+	],
+	"groups": [
+		{
+			"name": "rope_joint",
+			"origin": [8, 8, 8],
+			"scope": 0,
+			"color": 0,
+			"children": [0]
+		}
+	]
+}
