@@ -8,6 +8,7 @@ import com.mojang.blaze3d.vertex.VertexFormatElement;
 import imaginaerum_ships.ImaginaerumShips;
 
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.custom.KxentBlock;
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.ShipBlockGetter;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.ShipEntity;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.hanging.ShipHangingTransform;
 
@@ -27,9 +28,16 @@ import net.minecraft.core.Direction;
 import net.minecraft.util.RandomSource;
 
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 
+import net.minecraft.world.phys.shapes.CollisionContext;
+import net.minecraft.world.phys.shapes.VoxelShape;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
@@ -237,15 +245,73 @@ public final class RopeStrandRenderer {
                 continue;
             }
 
+            boolean normalWorld =
+                    link.first().shipUuid() == null
+                            && link.second().shipUuid() == null;
+
+            // -----------------------------------------------------
+// ВЫБОР СИСТЕМЫ КООРДИНАТ И КОЛЛИЗИЙ
+// -----------------------------------------------------
+
+            ShipEntity ropeShip = findSharedShip(level, link);
+
+            Vec3 curveStart = start;
+            Vec3 curveEnd = end;
+
+            BlockGetter collisionBlocks = null;
+
+            boolean bothWorld =
+                    link.first().shipUuid() == null
+                            && link.second().shipUuid() == null;
+
+            if (ropeShip != null && ropeShip.getPlot() != null) {
+
+                // Получаем реальные состояния обоих кнехтов корабля.
+                BlockState firstState =
+                        ropeShip.getShipBlockState(link.first().localPos());
+
+                BlockState secondState =
+                        ropeShip.getShipBlockState(link.second().localPos());
+
+                if (firstState.getBlock() instanceof KxentBlock
+                        && secondState.getBlock() instanceof KxentBlock) {
+
+                    // Строим кривую в локальных координатах корабля.
+                    curveStart = Vec3.atCenterOf(
+                            link.first().localPos()
+                    ).add(getAttachmentOffset(firstState));
+
+                    curveEnd = Vec3.atCenterOf(
+                            link.second().localPos()
+                    ).add(getAttachmentOffset(secondState));
+
+                    if (link.slack()) {
+                        collisionBlocks = new ShipBlockGetter(ropeShip);
+                    }
+                }
+
+            } else if (bothWorld && link.slack()) {
+
+                // Обычный мир — используем реальные мировые блоки.
+                collisionBlocks = level;
+            }
+
+// -----------------------------------------------------
+// RENDER
+// -----------------------------------------------------
+
             renderRope(
                     jointQuads,
                     segmentQuads,
                     ropeConsumer,
                     poseStack,
-                    start,
-                    end,
+                    curveStart,
+                    curveEnd,
                     cameraPosition,
-                    link.slack()
+                    link.slack(),
+                    collisionBlocks,
+                    ropeShip,
+                    partialTick
             );
 
             rendered = true;
@@ -255,7 +321,21 @@ public final class RopeStrandRenderer {
             buffers.endBatch(ROPE_RENDER_TYPE);
         }
     }
+    private static ShipEntity findSharedShip(
+            ClientLevel level,
+            RopeSyncPayload.Link link
+    ) {
+        UUID firstUuid = link.first().shipUuid();
+        UUID secondUuid = link.second().shipUuid();
 
+        if (firstUuid == null
+                || secondUuid == null
+                || !firstUuid.equals(secondUuid)) {
+            return null;
+        }
+
+        return findShip(level, firstUuid);
+    }
 
     // =========================================================
     // COLLECT MODEL QUADS
@@ -387,7 +467,10 @@ public final class RopeStrandRenderer {
             Vec3 start,
             Vec3 end,
             Vec3 camera,
-            boolean slack
+            boolean slack,
+            BlockGetter collisionBlocks,
+            ShipEntity renderShip,
+            float partialTick
     ) {
         double distance = start.distanceTo(end);
 
@@ -395,17 +478,23 @@ public final class RopeStrandRenderer {
             return;
         }
 
-        // Глубина провисания.
         double sag = slack
                 ? Math.min(1.25, distance * 0.16)
                 : 0.0;
 
-        // Единая кривая для всего каната.
-        RopeCurve curve = new RopeCurve(start, end, sag);
+        // Для корабля точки находятся в локальных координатах,
+        // для мира — в мировых.
+        RopeCurve curve = new RopeCurve(
+                start,
+                end,
+                sag,
+                collisionBlocks,
+                renderShip,
+                partialTick
+        );
 
         double curveLength = curve.length();
 
-        // Расстояние между шарнирами.
         int spanCount = Math.max(
                 1,
                 (int) Math.ceil(
@@ -428,7 +517,6 @@ public final class RopeStrandRenderer {
             Quaternionf rotation =
                     rotationFromDirection(tangent);
 
-            // Шарнир ориентируется по касательной кривой.
             renderJoint(
                     jointQuads,
                     consumer,
@@ -442,7 +530,6 @@ public final class RopeStrandRenderer {
                 continue;
             }
 
-            // Сегмент не должен заходить внутрь следующего шарнира.
             float clipMaxX = (float) (
                     jointSpacing
                             - JOINT_HALF
@@ -458,7 +545,6 @@ public final class RopeStrandRenderer {
                 continue;
             }
 
-            // Здесь деформируются именно вершины Blockbench-модели.
             renderBentSegment(
                     segmentQuads,
                     consumer,
@@ -594,6 +680,7 @@ public final class RopeStrandRenderer {
         List<ModelVertex> original = new ArrayList<>(4);
 
         for (int i = 0; i < 4; i++) {
+
             int base = i * VERTEX_STRIDE;
 
             float x = Float.intBitsToFloat(
@@ -616,17 +703,7 @@ public final class RopeStrandRenderer {
                     data[base + UV_OFFSET + 1]
             );
 
-            original.add(
-                    new ModelVertex(x, y, z, u, v)
-            );
-        }
-
-        // Сохраняем существующую обрезку модели.
-        List<ModelVertex> clipped =
-                clipPolygon(original, clipMaxX);
-
-        if (clipped.size() < 3) {
-            return;
+            original.add(new ModelVertex(x, y, z, u, v));
         }
 
         Direction face = quad.getDirection();
@@ -635,35 +712,121 @@ public final class RopeStrandRenderer {
             return;
         }
 
-        ModelVertex first = clipped.get(0);
+        final int subdivisions = 8;
 
-        // Триангуляция обрезанного полигона.
-        for (int i = 1; i < clipped.size() - 1; i++) {
+        for (int slice = 0; slice < subdivisions; slice++) {
 
-            ModelVertex second = clipped.get(i);
-            ModelVertex third = clipped.get(i + 1);
+            float minX = SEGMENT_MIN_X
+                    + (clipMaxX - SEGMENT_MIN_X)
+                    * slice / subdivisions;
 
-            emitBentVertex(
-                    consumer, pose, first,
-                    face, curve, startDistance
-            );
+            float maxX = SEGMENT_MIN_X
+                    + (clipMaxX - SEGMENT_MIN_X)
+                    * (slice + 1) / subdivisions;
 
-            emitBentVertex(
-                    consumer, pose, second,
-                    face, curve, startDistance
-            );
+            List<ModelVertex> clipped =
+                    clipPolygonRange(original, minX, maxX);
 
-            emitBentVertex(
-                    consumer, pose, third,
-                    face, curve, startDistance
-            );
+            if (clipped.size() < 3) {
+                continue;
+            }
 
-            // Четвёртая вершина вырожденная.
-            emitBentVertex(
-                    consumer, pose, third,
-                    face, curve, startDistance
-            );
+            ModelVertex first = clipped.get(0);
+
+            for (int i = 1; i < clipped.size() - 1; i++) {
+
+                ModelVertex second = clipped.get(i);
+                ModelVertex third = clipped.get(i + 1);
+
+                emitBentVertex(
+                        consumer, pose, first,
+                        face, curve, startDistance
+                );
+
+                emitBentVertex(
+                        consumer, pose, second,
+                        face, curve, startDistance
+                );
+
+                emitBentVertex(
+                        consumer, pose, third,
+                        face, curve, startDistance
+                );
+
+                emitBentVertex(
+                        consumer, pose, third,
+                        face, curve, startDistance
+                );
+            }
         }
+    }
+    private static List<ModelVertex> clipPolygonRange(
+            List<ModelVertex> input,
+            float minX,
+            float maxX
+    ) {
+        List<ModelVertex> result =
+                clipPolygonMin(input, minX);
+
+        return clipPolygon(result, maxX);
+    }
+
+
+    private static List<ModelVertex> clipPolygonMin(
+            List<ModelVertex> input,
+            float minX
+    ) {
+        List<ModelVertex> output = new ArrayList<>(5);
+
+        if (input.isEmpty()) {
+            return output;
+        }
+
+        ModelVertex previous = input.get(input.size() - 1);
+
+        boolean previousInside =
+                previous.x >= minX - CLIP_EPSILON;
+
+        for (ModelVertex current : input) {
+
+            boolean currentInside =
+                    current.x >= minX - CLIP_EPSILON;
+
+            if (previousInside && currentInside) {
+
+                addUnique(output, current);
+
+            } else if (previousInside) {
+
+                addUnique(
+                        output,
+                        intersect(previous, current, minX)
+                );
+
+            } else if (currentInside) {
+
+                addUnique(
+                        output,
+                        intersect(previous, current, minX)
+                );
+
+                addUnique(output, current);
+            }
+
+            previous = current;
+            previousInside = currentInside;
+        }
+
+        if (output.size() > 1
+                && sameVertex(
+                output.get(0),
+                output.get(output.size() - 1)
+        )) {
+
+            output.remove(output.size() - 1);
+        }
+
+        return output;
     }
     private static Vec3 ropePoint(
             Vec3 start,
@@ -1125,61 +1288,198 @@ public final class RopeStrandRenderer {
                         normalZ
                 );
     }
-    // =========================================================
-// ROPE CURVE
-// =========================================================
-
     private static final class RopeCurve {
 
-        private static final int SAMPLES = 256;
+        private static final int SAMPLES = 96;
 
-        private final Vec3 start;
-        private final Vec3 end;
-        private final double sag;
+        private static final double SURFACE_CLEARANCE = 0.13;
+        private static final double MAX_SURFACE_LIFT = 1.5;
+        private static final double EDGE_EPSILON = 0.025;
+
+        private final Vec3[] points =
+                new Vec3[SAMPLES + 1];
 
         private final double[] accumulatedLength =
                 new double[SAMPLES + 1];
 
+        private final ShipEntity renderShip;
+        private final float partialTick;
+
         private RopeCurve(
                 Vec3 start,
                 Vec3 end,
-                double sag
+                double sag,
+                BlockGetter collisionBlocks,
+                ShipEntity renderShip,
+                float partialTick
         ) {
-            this.start = start;
-            this.end = end;
-            this.sag = sag;
+            this.renderShip = renderShip;
+            this.partialTick = partialTick;
 
-            Vec3 previous = pointAtT(0.0);
+            // Сначала строим свободную кривую.
+            for (int i = 0; i <= SAMPLES; i++) {
+
+                double t = (double) i / SAMPLES;
+
+                Vec3 point = createFreePoint(
+                        start,
+                        end,
+                        sag,
+                        t
+                );
+
+                // Проверку препятствий выполняем только для
+                // внутренней части каната, не для самих креплений.
+                if (collisionBlocks != null
+                        && i > 2
+                        && i < SAMPLES - 2) {
+
+                    point = restOnBlocks(
+                            collisionBlocks,
+                            point
+                    );
+                }
+
+                points[i] = point;
+            }
 
             accumulatedLength[0] = 0.0;
 
             for (int i = 1; i <= SAMPLES; i++) {
-
-                double t = (double) i / SAMPLES;
-
-                Vec3 current = pointAtT(t);
-
                 accumulatedLength[i] =
                         accumulatedLength[i - 1]
-                                + previous.distanceTo(current);
-
-                previous = current;
+                                + points[i - 1].distanceTo(points[i]);
             }
         }
 
-        private double length() {
-            return accumulatedLength[SAMPLES];
-        }
-
-        private Vec3 pointAtT(double t) {
-
+        private static Vec3 createFreePoint(
+                Vec3 start,
+                Vec3 end,
+                double sag,
+                double t
+        ) {
             Vec3 linear = start.add(
                     end.subtract(start).scale(t)
             );
 
-            double drop = 4.0 * sag * t * (1.0 - t);
+            double drop =
+                    4.0 * sag * t * (1.0 - t);
 
             return linear.add(0.0, -drop, 0.0);
+        }
+
+        /**
+         * Поднимает канат до верхней поверхности
+         * ближайшей подходящей коллизионной формы.
+         *
+         * Координаты point и blockPos принадлежат
+         * одному пространству: миру или локальному ShipPlot.
+         */
+        private static Vec3 restOnBlocks(
+                BlockGetter blocks,
+                Vec3 point
+        ) {
+            int centerX = (int) Math.floor(point.x);
+            int centerY = (int) Math.floor(point.y);
+            int centerZ = (int) Math.floor(point.z);
+
+            // Соседние столбцы проверяем только рядом
+            // с границей блока.
+            double fractionX = point.x - centerX;
+            double fractionZ = point.z - centerZ;
+
+            int minX = fractionX < EDGE_EPSILON
+                    ? centerX - 1
+                    : centerX;
+
+            int maxX = fractionX > 1.0 - EDGE_EPSILON
+                    ? centerX + 1
+                    : centerX;
+
+            int minZ = fractionZ < EDGE_EPSILON
+                    ? centerZ - 1
+                    : centerZ;
+
+            int maxZ = fractionZ > 1.0 - EDGE_EPSILON
+                    ? centerZ + 1
+                    : centerZ;
+
+            double highestSurface =
+                    Double.NEGATIVE_INFINITY;
+
+            // Ищем поверхность в пределах предполагаемого провисания.
+            for (int x = minX; x <= maxX; x++) {
+                for (int z = minZ; z <= maxZ; z++) {
+
+                    for (int y = centerY - 2; y <= centerY + 1; y++) {
+
+                        BlockPos pos = new BlockPos(x, y, z);
+
+                        BlockState state = blocks.getBlockState(pos);
+
+                        if (state.isAir()) {
+                            continue;
+                        }
+
+                        VoxelShape shape = state.getCollisionShape(
+                                blocks,
+                                pos,
+                                CollisionContext.empty()
+                        );
+
+                        if (shape.isEmpty()) {
+                            continue;
+                        }
+
+                        for (AABB box : shape.toAabbs()) {
+
+                            double minBoxX = x + box.minX;
+                            double maxBoxX = x + box.maxX;
+
+                            double minBoxZ = z + box.minZ;
+                            double maxBoxZ = z + box.maxZ;
+
+                            // Точка каната должна находиться
+                            // над фактической поверхностью формы.
+                            if (point.x < minBoxX - 0.001
+                                    || point.x > maxBoxX + 0.001
+                                    || point.z < minBoxZ - 0.001
+                                    || point.z > maxBoxZ + 0.001) {
+                                continue;
+                            }
+
+                            double surfaceY = y + box.maxY;
+
+                            if (surfaceY <= point.y + 0.015) {
+                                continue;
+                            }
+
+                            if (surfaceY > point.y + MAX_SURFACE_LIFT) {
+                                continue;
+                            }
+
+                            highestSurface = Math.max(
+                                    highestSurface,
+                                    surfaceY
+                            );
+                        }
+                    }
+                }
+            }
+
+            if (highestSurface == Double.NEGATIVE_INFINITY) {
+                return point;
+            }
+
+            return new Vec3(
+                    point.x,
+                    highestSurface + SURFACE_CLEARANCE,
+                    point.z
+            );
+        }
+
+        private double length() {
+            return accumulatedLength[SAMPLES];
         }
 
         private double parameterAtDistance(double distance) {
@@ -1218,22 +1518,88 @@ public final class RopeStrandRenderer {
             return (low + alpha) / SAMPLES;
         }
 
-        private Vec3 pointAtDistance(double distance) {
-            return pointAtT(parameterAtDistance(distance));
+        /**
+         * Получает точку в исходном пространстве:
+         * ShipPlot для корабля, обычный мир для остальных.
+         */
+        private Vec3 pointAtT(double t) {
+
+            double sample = Math.max(
+                    0.0,
+                    Math.min(1.0, t)
+            ) * SAMPLES;
+
+            int index = Math.min(
+                    SAMPLES - 1,
+                    (int) Math.floor(sample)
+            );
+
+            double alpha = sample - index;
+
+            return points[index].lerp(
+                    points[index + 1],
+                    alpha
+            );
         }
 
-        private Vec3 tangentAtDistance(double distance) {
+        /**
+         * Преобразует координату ShipPlot в мировую.
+         */
+        private Vec3 toRenderPosition(Vec3 point) {
+
+            if (renderShip == null) {
+                return point;
+            }
+
+            if (renderShip.getPlot() == null) {
+                return point;
+            }
+
+            Vec3 plotPosition =
+                    renderShip.getPlot().toPlot(point);
+
+            return ShipHangingTransform.plotToWorld(
+                    renderShip,
+                    plotPosition,
+                    partialTick
+            );
+        }
+
+        private Vec3 pointAtDistance(double distance) {
 
             double t = parameterAtDistance(distance);
 
-            Vec3 tangent = end.subtract(start).add(
-                    0.0,
-                    -4.0 * sag * (1.0 - 2.0 * t),
-                    0.0
+            return toRenderPosition(pointAtT(t));
+        }
+
+        /**
+         * Касательная вычисляется уже в мировом пространстве,
+         * поэтому учитывается поворот корабля.
+         */
+        private Vec3 tangentAtDistance(double distance) {
+
+            double epsilon = Math.min(
+                    0.025,
+                    Math.max(0.005, length() * 0.001)
             );
 
+            double beforeDistance = Math.max(
+                    0.0,
+                    distance - epsilon
+            );
+
+            double afterDistance = Math.min(
+                    length(),
+                    distance + epsilon
+            );
+
+            Vec3 before = pointAtDistance(beforeDistance);
+            Vec3 after = pointAtDistance(afterDistance);
+
+            Vec3 tangent = after.subtract(before);
+
             if (tangent.lengthSqr() < 0.000001) {
-                return end.subtract(start).normalize();
+                return new Vec3(1.0, 0.0, 0.0);
             }
 
             return tangent.normalize();
