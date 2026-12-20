@@ -72,6 +72,20 @@
 			}
 		}
 	],
+	"display": {
+		"thirdperson_righthand": {
+			"translation": [0, 3.25, 0]
+		},
+		"thirdperson_lefthand": {
+			"translation": [0, 3.25, 0]
+		},
+		"gui": {
+			"translation": [0, 3.25, 0]
+		},
+		"fixed": {
+			"translation": [0, 4, 0]
+		}
+	},
 	"groups": [
 		{
 			"name": "kxent",

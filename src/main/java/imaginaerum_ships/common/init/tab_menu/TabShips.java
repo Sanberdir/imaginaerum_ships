@@ -2,6 +2,7 @@ package imaginaerum_ships.common.init.tab_menu;
 
 import imaginaerum_ships.ImaginaerumShips;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.InitBlocksShips;
+import imaginaerum_ships.common.init.item.InitItemsShips;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.CreativeModeTab;
@@ -22,5 +23,6 @@ public class TabShips {
                         output.accept(InitBlocksShips.SHIPYARD);
                         output.accept(InitBlocksShips.STEERING_WHEEL);
                         output.accept(InitBlocksShips.KXENT);
+                        output.accept(InitItemsShips.HELM_ROPE);
                     }).build());
 }

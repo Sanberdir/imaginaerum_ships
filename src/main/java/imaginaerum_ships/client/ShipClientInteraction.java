@@ -117,19 +117,64 @@ public final class ShipClientInteraction {
 
     @SubscribeEvent
     public static void onInteraction(InputEvent.InteractionKeyMappingTriggered event) {
-        if (!event.isUseItem() || target == null) return;
 
-        LocalPlayer player = Minecraft.getInstance().player;
-        if (player == null) return;
+        if (!event.isUseItem()) {
+            return;
+        }
 
-        ShipPicker.Hit hit = target;
+        // NeoForge вызывает событие для обеих рук.
+        // Отправляем пакет только один раз.
+        if (event.getHand() != InteractionHand.MAIN_HAND) {
+            return;
+        }
+
+        Minecraft mc = Minecraft.getInstance();
+        LocalPlayer player = mc.player;
+
+        if (player == null || mc.level == null) {
+            return;
+        }
+
+        // Получаем актуальное попадание по кораблю.
+        ShipPicker.Hit hit = ShipPicker.pick(
+                player,
+                player.blockInteractionRange()
+        );
+
+        if (hit == null) {
+            System.out.println("[SHIP ROPE CLIENT] No ship target on right click");
+            return;
+        }
+
+        // Если обычный блок находится ближе корабля,
+        // оставляем взаимодействие ванильному Minecraft.
+        HitResult vanilla = mc.hitResult;
+
+        if (vanilla != null
+                && vanilla.getType() != HitResult.Type.MISS
+                && vanilla.getLocation().distanceToSqr(
+                player.getEyePosition()
+        ) < hit.distSq()) {
+
+            return;
+        }
+
+        target = hit;
+
+        System.out.println(
+                "[SHIP PLACE CLIENT] Sending interaction:"
+                        + " ship=" + hit.ship().getId()
+                        + ", pos=" + hit.pos()
+                        + ", hand=" + event.getHand()
+                        + ", sneaking=" + player.isShiftKeyDown()
+        );
 
         PacketDistributor.sendToServer(new ShipPlacePayload(
                 hit.ship().getId(),
                 hit.pos(),
                 hit.face(),
                 hit.localHit(),
-                event.getHand()
+                InteractionHand.MAIN_HAND
         ));
 
         event.setSwingHand(true);

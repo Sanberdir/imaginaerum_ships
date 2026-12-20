@@ -1,9 +1,17 @@
 package imaginaerum_ships.common.init.blocks.init_blocks_ships.custom;
 
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.rope.RopeConnectionsSavedData;
+import imaginaerum_ships.common.init.item.InitItemsShips;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LevelReader;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -17,6 +25,7 @@ import net.minecraft.world.level.block.state.properties.DirectionProperty;
 import net.minecraft.world.level.LevelAccessor;
 import net.minecraft.world.level.block.state.properties.IntegerProperty;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraft.world.phys.shapes.Shapes;
 import net.minecraft.world.phys.shapes.VoxelShape;
@@ -64,7 +73,80 @@ public class KxentBlock extends Block {
     // Кэш форм для разных FACING и ROTATION
     private static final Map<Integer, VoxelShape> ROTATED_SHAPES =
             new ConcurrentHashMap<>();
+    @Override
+    public void onRemove(
+            BlockState state,
+            Level level,
+            BlockPos pos,
+            BlockState newState,
+            boolean movedByPiston
+    ) {
+        if (state.getBlock() != newState.getBlock()
+                && level instanceof ServerLevel serverLevel) {
 
+            RopeConnectionsSavedData connections =
+                    RopeConnectionsSavedData.get(serverLevel);
+
+            if (connections.isConnected(pos)) {
+                connections.removeConnection(serverLevel, pos);
+            }
+        }
+
+        super.onRemove(state, level, pos, newState, movedByPiston);
+    }
+    @Override
+    protected InteractionResult useWithoutItem(
+            BlockState state,
+            Level level,
+            BlockPos pos,
+            Player player,
+            BlockHitResult hitResult
+    ) {
+        if (level.isClientSide) {
+            return InteractionResult.sidedSuccess(true);
+        }
+
+        if (!(level instanceof ServerLevel serverLevel)) {
+            return InteractionResult.PASS;
+        }
+
+        RopeConnectionsSavedData connections =
+                RopeConnectionsSavedData.get(serverLevel);
+
+        if (!connections.isConnected(pos)) {
+            return InteractionResult.PASS;
+        }
+
+        boolean slack = player.isShiftKeyDown();
+
+        boolean changed = connections.setSlack(
+                serverLevel,
+                pos,
+                slack
+        );
+
+        if (changed) {
+            player.displayClientMessage(
+                    Component.literal(
+                            slack
+                                    ? "Канат ослаблен."
+                                    : "Канат натянут."
+                    ),
+                    true
+            );
+        } else {
+            player.displayClientMessage(
+                    Component.literal(
+                            slack
+                                    ? "Не удалось ослабить канат."
+                                    : "Нельзя натянуть канат: длина должна быть не более 6 блоков."
+                    ),
+                    true
+            );
+        }
+
+        return InteractionResult.CONSUME;
+    }
     private static VoxelShape getShapeForState(BlockState state) {
         Direction facing = state.getValue(FACING);
         int rotation = state.getValue(ROTATION);

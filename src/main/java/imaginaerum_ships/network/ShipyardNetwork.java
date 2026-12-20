@@ -10,6 +10,8 @@ import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.breaki
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.breaking.ShipMiningVisuals;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.interaction.ShipInteractionHandler;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.place.ShipPlacePayload;
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.rope.ClientRopeConnections;
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.rope.RopeSyncPayload;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.shipyard.ShipyardAssembler;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.shipyard.ShipyardBlockEntity;
 import net.minecraft.core.BlockPos;
@@ -39,7 +41,14 @@ public final class ShipyardNetwork {
     @SubscribeEvent
     public static void register(RegisterPayloadHandlersEvent event) {
         PayloadRegistrar registrar = event.registrar("1");
-
+        registrar.playToClient(
+                RopeSyncPayload.TYPE,
+                RopeSyncPayload.STREAM_CODEC,
+                (payload, context) ->
+                        context.enqueueWork(
+                                () -> ClientRopeConnections.set(payload.links())
+                        )
+        );
         registrar.playToServer(
                 AssembleShipyardPayload.TYPE,
                 AssembleShipyardPayload.STREAM_CODEC,

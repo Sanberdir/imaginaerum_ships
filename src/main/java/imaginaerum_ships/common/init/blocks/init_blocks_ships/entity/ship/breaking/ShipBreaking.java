@@ -1,8 +1,11 @@
 package imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.breaking;
 
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.custom.KxentBlock;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.ShipBlockGetter;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.ShipBlockUpdatePayload;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.ShipEntity;
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.rope.RopeConnectionsSavedData;
+import imaginaerum_ships.common.init.item.InitItemsShips;
 import net.minecraft.core.BlockPos;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.entity.Entity;
@@ -75,7 +78,10 @@ public final class ShipBreaking {
             stop(player);
             return;
         }
-
+// Shift + ЛКМ пустой рукой по кнехту — снять канат.
+        if (handleRopeShears(player, ship, pos, state)) {
+            return;
+        }
         // Креатив: мгновенное разрушение без прогресса.
         if (player.isCreative()) {
             destroyBlock(player, ship, pos);
@@ -190,7 +196,73 @@ public final class ShipBreaking {
             );
         }
     }
+    /**
+     * Рассоединение кнехтов на корабле.
+     *
+     * Shift + ЛКМ пустой рукой.
+     */
+    private static boolean handleRopeShears(
+            ServerPlayer player,
+            ShipEntity ship,
+            BlockPos localPos,
+            BlockState state
+    ) {
+        if (!player.isShiftKeyDown()) {
+            return false;
+        }
 
+        if (!player.getMainHandItem().isEmpty()
+                || !player.getOffhandItem().isEmpty()) {
+            return false;
+        }
+
+        if (!(state.getBlock() instanceof KxentBlock)) {
+            return false;
+        }
+
+        ServerLevel level = player.serverLevel();
+
+        // Координаты кнехта внутри ShipPlot.
+        BlockPos plotPos = ship.toPlotPos(localPos);
+
+        RopeConnectionsSavedData connections =
+                RopeConnectionsSavedData.get(level);
+
+        if (connections.isConnected(plotPos)) {
+
+            // Удаляем соединение и сбрасываем ROPE на обоих кнехтах.
+            connections.removeConnection(level, plotPos);
+
+            giveRopeToPlayer(player);
+
+            System.out.println(
+                    "[SHIP ROPE] Unlinked on ship: local="
+                            + localPos + ", plot=" + plotPos
+            );
+        }
+
+        // Не продолжаем обычное разрушение кнехта.
+        // Это также не позволяет последующим heartbeat-пакетам
+        // начать ломать блок после снятия каната.
+        stop(player);
+
+        return true;
+    }
+
+
+    /**
+     * Возвращает предмет каната игроку.
+     */
+    private static void giveRopeToPlayer(ServerPlayer player) {
+
+        ItemStack rope = new ItemStack(
+                InitItemsShips.HELM_ROPE.get()
+        );
+
+        if (!player.getInventory().add(rope)) {
+            player.drop(rope, false);
+        }
+    }
     private static void destroyBlock(ServerPlayer player, ShipEntity ship, BlockPos localPos) {
         ServerLevel level = player.serverLevel();
 
@@ -251,7 +323,30 @@ public final class ShipBreaking {
                 ? state.getExpDrop(level, worldPos, null, player, tool)
                 : 0;
 
-        // Удаляем блок из корабля.
+// Если разрушаем соединённый кнехт — сначала возвращаем канат.
+        if (state.getBlock() instanceof KxentBlock) {
+
+            // Координаты в ShipPlot, а не физические координаты корабля.
+            BlockPos ropePlotPos = ship.toPlotPos(localPos);
+
+            RopeConnectionsSavedData connections =
+                    RopeConnectionsSavedData.get(level);
+
+            if (connections.isConnected(ropePlotPos)) {
+
+                connections.removeConnection(level, ropePlotPos);
+
+                giveRopeToPlayer(player);
+
+                System.out.println(
+                        "[SHIP ROPE] Returned after ship block break: "
+                                + "local=" + localPos
+                                + ", plot=" + ropePlotPos
+                );
+            }
+        }
+
+// Удаляем блок из корабля.
         ship.setShipBlock(localPos, Blocks.AIR.defaultBlockState());
 
         // Звук разрушения.

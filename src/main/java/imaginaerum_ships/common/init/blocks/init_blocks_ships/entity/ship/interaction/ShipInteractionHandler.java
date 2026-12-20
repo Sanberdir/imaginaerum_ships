@@ -1,11 +1,14 @@
 package imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.interaction;
 
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.custom.KxentBlock;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.ShipBlockEntityUpdatePayload;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.ShipBlockUpdatePayload;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.ShipEntity;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.place.ShipPlacePayload;
 
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.rope.RopeConnectionsSavedData;
 import net.minecraft.core.BlockPos;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundSource;
@@ -37,7 +40,6 @@ import net.neoforged.neoforge.network.handling.IPayloadContext;
 public final class ShipInteractionHandler {
 
     private ShipInteractionHandler() {}
-    private static final java.util.Map<java.util.UUID, Long> LAST_PLACE = new java.util.HashMap<>();
     // ------------------------------------------------------------------
     // Взаимодействие с кораблём
     // ------------------------------------------------------------------
@@ -48,25 +50,43 @@ public final class ShipInteractionHandler {
 
     public static void handlePlace(ShipPlacePayload p, IPayloadContext ctx) {
 
-        if (!(ctx.player() instanceof ServerPlayer player)) return;
+        if (!(ctx.player() instanceof ServerPlayer player)) {
+            return;
+        }
 
         ServerLevel level = player.serverLevel();
 
-        if (!(level.getEntity(p.shipId()) instanceof ShipEntity ship)) return;
-        if (ship.getPlot() == null) return;
+        System.out.println(
+                "[SHIP PLACE SERVER] Packet received:"
+                        + " ship=" + p.shipId()
+                        + ", pos=" + p.pos()
+                        + ", hand=" + p.hand()
+                        + ", sneaking=" + player.isShiftKeyDown()
+        );
 
-        if (!canBuild(player)) return;
-        if (!inReach(player, ship, p.pos())) return;
+        if (!(level.getEntity(p.shipId()) instanceof ShipEntity ship)) {
+            System.out.println("[SHIP PLACE SERVER] Ship not found");
+            return;
+        }
 
-        long now = level.getGameTime();
-        Long last = LAST_PLACE.put(player.getUUID(), now);
+        if (ship.getPlot() == null) {
+            System.out.println("[SHIP PLACE SERVER] Ship plot is null");
+            return;
+        }
 
-        if (last != null && last == now) return;
+        if (!canBuild(player)) {
+            System.out.println("[SHIP PLACE SERVER] Player cannot build");
+            return;
+        }
+
+        if (!inReach(player, ship, p.pos())) {
+            System.out.println("[SHIP PLACE SERVER] Interaction out of reach");
+            return;
+        }
 
         InteractionHand hand = p.hand();
         ItemStack stack = player.getItemInHand(hand);
 
-        // Переводим координаты попадания в plot.
         BlockPos plotPos = ship.toPlotPos(p.pos());
         Vec3 plotHit = ship.getPlot().toPlot(p.hit());
 
@@ -79,7 +99,71 @@ public final class ShipInteractionHandler {
 
         BlockState clicked = level.getBlockState(plotPos);
 
-        if (clicked.isAir()) return;
+        if (clicked.isAir()) {
+            System.out.println("[SHIP PLACE SERVER] Clicked block is air");
+            return;
+        }
+
+        // =====================================================
+        // ROPE TENSION / SLACK
+        // =====================================================
+
+        if (stack.isEmpty()
+                && clicked.getBlock() instanceof KxentBlock) {
+
+            RopeConnectionsSavedData connections =
+                    RopeConnectionsSavedData.get(level);
+
+            if (connections.isConnected(plotPos)) {
+
+                boolean slack = player.isShiftKeyDown();
+
+                System.out.println(
+                        "[SHIP ROPE SERVER] Request:"
+                                + " plot=" + plotPos
+                                + ", slack=" + slack
+                );
+
+                boolean changed = connections.setSlack(
+                        level,
+                        plotPos,
+                        slack
+                );
+
+                System.out.println(
+                        "[SHIP ROPE SERVER] Result:"
+                                + " changed=" + changed
+                                + ", requestedSlack=" + slack
+                );
+
+                if (changed) {
+                    player.displayClientMessage(
+                            Component.literal(
+                                    slack
+                                            ? "Канат ослаблен."
+                                            : "Канат натянут."
+                            ),
+                            true
+                    );
+                } else {
+                    player.displayClientMessage(
+                            Component.literal(
+                                    slack
+                                            ? "Не удалось ослабить канат."
+                                            : "Нельзя натянуть канат: длина превышает 6 блоков."
+                            ),
+                            true
+                    );
+                }
+
+                player.swing(hand, true);
+                return;
+            }
+        }
+
+        // =====================================================
+        // NORMAL BLOCK INTERACTION
+        // =====================================================
 
         boolean holdingSomething =
                 !player.getMainHandItem().isEmpty()
@@ -88,7 +172,6 @@ public final class ShipInteractionHandler {
         boolean skipBlockUse =
                 player.isSecondaryUseActive() && holdingSomething;
 
-        // Определяем попадание по жидкости до изменения yaw.
         BlockHitResult fluidHit =
                 stack.getItem() instanceof net.minecraft.world.item.BucketItem
                         ? traceFluid(level, player, ship)
@@ -98,10 +181,8 @@ public final class ShipInteractionHandler {
 
         try {
 
-            // Направление взгляда относительно корабля.
             player.setYRot(originalYaw - ship.getShipYaw());
 
-            // 1. Сначала обрабатываем взаимодействие с блоком.
             if (!skipBlockUse) {
 
                 ItemInteractionResult itemResult = clicked.useItemOn(
@@ -117,12 +198,9 @@ public final class ShipInteractionHandler {
                     return;
                 }
 
-                // Ванильное взаимодействие с блоком без предмета.
                 if (stack.isEmpty()
                         || itemResult == ItemInteractionResult.PASS_TO_DEFAULT_BLOCK_INTERACTION) {
 
-                    // Кровать на корабле устанавливает точку возрождения
-                    // непосредственно в координатах ShipPlot.
                     if (clicked.is(BlockTags.BEDS)
                             && level.dimensionType().bedWorks()) {
 
@@ -133,6 +211,7 @@ public final class ShipInteractionHandler {
                                 false,
                                 true
                         );
+
                         player.swing(hand, true);
                         return;
                     }
@@ -150,9 +229,10 @@ public final class ShipInteractionHandler {
                 }
             }
 
-            if (stack.isEmpty()) return;
+            if (stack.isEmpty()) {
+                return;
+            }
 
-            // 2. Обработка ведер.
             if (stack.getItem() instanceof net.minecraft.world.item.BucketItem bucket) {
 
                 InteractionResult result = useBucket(
@@ -173,7 +253,6 @@ public final class ShipInteractionHandler {
                 return;
             }
 
-            // 3. Отдельная обработка культур.
             if (stack.getItem() instanceof BlockItem blockItem
                     && blockItem.getBlock() instanceof CropBlock) {
 
@@ -194,7 +273,6 @@ public final class ShipInteractionHandler {
                 return;
             }
 
-            // 4. Обычная установка блока или использование предмета.
             InteractionResult result = stack.useOn(
                     new UseOnContext(level, player, hand, stack, hit)
             );
