@@ -3,6 +3,8 @@ package imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.contr
 import imaginaerum_ships.ImaginaerumShips;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.ShipEntity;
 
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.rope.RopeTensionHandler;
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.rope.RopeTensionPayload;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
@@ -57,7 +59,17 @@ public final class ShipHelmNetwork {
     @SubscribeEvent
     public static void register(RegisterPayloadHandlersEvent event) {
         PayloadRegistrar registrar = event.registrar("1");
-
+        registrar.playToServer(
+                RopeTensionPayload.TYPE,
+                RopeTensionPayload.STREAM_CODEC,
+                (payload, context) -> {
+                    context.enqueueWork(() -> {
+                        if (context.player() instanceof ServerPlayer player) {
+                            RopeTensionHandler.handle(player, payload);
+                        }
+                    });
+                }
+        );
         registrar.playToServer(
                 ShipHelmInput.TYPE,
                 ShipHelmInput.STREAM_CODEC,

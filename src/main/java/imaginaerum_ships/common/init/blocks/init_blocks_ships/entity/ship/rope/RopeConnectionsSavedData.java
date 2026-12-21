@@ -32,7 +32,13 @@ public final class RopeConnectionsSavedData extends SavedData {
                     RopeConnectionsSavedData::new,
                     RopeConnectionsSavedData::load
             );
-
+    private static final float[] SLACK_STAGES = {
+            0.0f,
+            0.25f,
+            0.50f,
+            0.75f,
+            1.0f
+    };
     private final Map<UUID, RopeSyncPayload.Link> links =
             new LinkedHashMap<>();
 
@@ -111,11 +117,27 @@ public final class RopeConnectionsSavedData extends SavedData {
                 continue;
             }
 
+            // Читаем новое значение float или старое boolean.
+            float slack;
+
+            if (entry.contains("Slack", Tag.TAG_FLOAT)) {
+                slack = entry.getFloat("Slack");
+            } else {
+                slack = entry.getBoolean("Slack")
+                        ? 1.0f
+                        : 0.0f;
+            }
+
+            // Защита от некорректных значений.
+            slack = Float.isFinite(slack)
+                    ? Math.max(0.0f, Math.min(1.0f, slack))
+                    : 0.0f;
+
             RopeSyncPayload.Link link =
                     new RopeSyncPayload.Link(
                             first,
                             second,
-                            entry.getBoolean("Slack")
+                            slack
                     );
 
             data.links.put(id, link);
@@ -230,7 +252,7 @@ public final class RopeConnectionsSavedData extends SavedData {
                     "Second",
                     writeEndpoint(entry.getValue().second())
             );
-            linkTag.putBoolean(
+            linkTag.putFloat(
                     "Slack",
                     entry.getValue().slack()
             );
@@ -404,10 +426,8 @@ public final class RopeConnectionsSavedData extends SavedData {
         return true;
     }
     /**
-     * Изменяет натяжение уже существующего каната.
-     *
-     * slack = true  — ослабить.
-     * slack = false — натянуть.
+     * Мгновенное изменение режима.
+     * Оставляем только для корабельных соединений.
      */
     public boolean setSlack(
             ServerLevel level,
@@ -417,26 +437,68 @@ public final class RopeConnectionsSavedData extends SavedData {
         UUID id = endpointToLink.get(endpoint);
 
         if (id == null) {
+            return false;
+        }
+
+        RopeSyncPayload.Link link = links.get(id);
+
+        if (link == null) {
+            return false;
+        }
+
+        // Обычный мир изменяется исключительно через adjustSlack().
+        // Не позволяем мгновенно сбрасывать его натяжение.
+        if (link.first().shipUuid() == null
+                && link.second().shipUuid() == null) {
+
             System.out.println(
-                    "[SHIP ROPE] Tension failed: no connection at " + endpoint
+                    "[ROPE BLOCKED WORLD SET] " +
+                            link.slack() + " -> " + (slack ? 1.0f : 0.0f)
             );
+
+            return false;
+        }
+
+        float amount = slack ? 1.0f : 0.0f;
+
+        double distance = distanceBetween(
+                level,
+                link.first(),
+                link.second()
+        );
+
+        double maximum = MAX_TAUT_LENGTH
+                + (MAX_SLACK_LENGTH - MAX_TAUT_LENGTH) * amount;
+
+        if (!Double.isFinite(distance) || distance > maximum) {
+            return false;
+        }
+
+        return updateSlack(level, id, link, amount);
+    }
+
+
+    /**
+     * Постепенно изменяет натяжение.
+     *
+     * delta > 0 — ослабление.
+     * delta < 0 — натяжение.
+     */
+    public boolean adjustSlack(
+            ServerLevel level,
+            BlockPos endpoint,
+            float delta
+    ) {
+        UUID id = endpointToLink.get(endpoint);
+
+        if (id == null) {
             return false;
         }
 
         RopeSyncPayload.Link oldLink = links.get(id);
 
         if (oldLink == null) {
-            System.out.println(
-                    "[SHIP ROPE] Tension failed: link not found " + id
-            );
             return false;
-        }
-
-        if (oldLink.slack() == slack) {
-            System.out.println(
-                    "[SHIP ROPE] Already in requested state: slack=" + slack
-            );
-            return true;
         }
 
         double distance = distanceBetween(
@@ -445,43 +507,98 @@ public final class RopeConnectionsSavedData extends SavedData {
                 oldLink.second()
         );
 
-        double maxLength = slack
-                ? MAX_SLACK_LENGTH
-                : MAX_TAUT_LENGTH;
-
-        System.out.println(
-                "[SHIP ROPE] Tension request: slack="
-                        + slack
-                        + ", distance="
-                        + distance
-                        + ", maximum="
-                        + maxLength
-                        + ", endpoint="
-                        + endpoint
-        );
-
-        if (!Double.isFinite(distance) || distance > maxLength) {
-            System.out.println(
-                    "[SHIP ROPE] Tension rejected: distance limit exceeded"
-            );
+        if (!Double.isFinite(distance)
+                || distance > MAX_SLACK_LENGTH) {
             return false;
         }
 
-        RopeSyncPayload.Link newLink =
+        // При расстоянии больше 6 блоков нельзя полностью натянуть канат.
+        float minimumSlack = (float) Math.max(
+                0.0,
+                Math.min(
+                        1.0,
+                        (distance - MAX_TAUT_LENGTH)
+                                / (MAX_SLACK_LENGTH - MAX_TAUT_LENGTH)
+                )
+        );
+
+        // Находим минимально допустимую ступень с учётом расстояния между кнехтами.
+        int minStageIndex = 0;
+
+        while (minStageIndex < SLACK_STAGES.length - 1
+                && SLACK_STAGES[minStageIndex] < minimumSlack - 0.0001f) {
+            minStageIndex++;
+        }
+
+// Находим ближайшую ступень к текущему значению.
+        int currentStageIndex = 0;
+        float closestDistance = Float.MAX_VALUE;
+
+        for (int i = 0; i < SLACK_STAGES.length; i++) {
+            float difference = Math.abs(SLACK_STAGES[i] - oldLink.slack());
+
+            if (difference < closestDistance) {
+                closestDistance = difference;
+                currentStageIndex = i;
+            }
+        }
+
+// Не позволяем натянуть канат сильнее физически допустимого.
+        currentStageIndex = Math.max(currentStageIndex, minStageIndex);
+
+// Положительное delta — ослабление.
+// Отрицательное delta — натяжение.
+        int direction = Float.compare(delta, 0.0f);
+
+        if (direction == 0) {
+            return false;
+        }
+
+        int nextStageIndex = Math.max(
+                minStageIndex,
+                Math.min(SLACK_STAGES.length - 1, currentStageIndex + direction)
+        );
+
+        float nextSlack = SLACK_STAGES[nextStageIndex];
+
+        if (Math.abs(nextSlack - oldLink.slack()) < 0.0001f) {
+            return false;
+        }
+        System.out.println(
+                "[ROPE STAGE] " +
+                        oldLink.slack() + " -> " +
+                        nextSlack +
+                        " | minimum=" + minimumSlack
+        );
+        return updateSlack(
+                level,
+                id,
+                oldLink,
+                nextSlack
+        );
+    }
+
+
+    /**
+     * Записывает новое значение и синхронизирует клиентов.
+     */
+    private boolean updateSlack(
+            ServerLevel level,
+            UUID id,
+            RopeSyncPayload.Link oldLink,
+            float amount
+    ) {
+        links.put(
+                id,
                 new RopeSyncPayload.Link(
                         oldLink.first(),
                         oldLink.second(),
-                        slack
-                );
-
-        links.put(id, newLink);
+                        amount
+                )
+        );
 
         setDirty();
         sync(level);
-
-        System.out.println(
-                "[SHIP ROPE] State changed successfully: slack=" + slack
-        );
 
         return true;
     }

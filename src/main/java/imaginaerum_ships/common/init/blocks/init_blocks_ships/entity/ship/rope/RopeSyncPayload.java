@@ -50,9 +50,7 @@ public record RopeSyncPayload(List<Link> links)
         for (Link link : payload.links) {
             writeEndpoint(buf, link.first());
             writeEndpoint(buf, link.second());
-
-            // Передаём состояние натяжения.
-            buf.writeBoolean(link.slack());
+            buf.writeFloat(link.slack());
         }
     }
 
@@ -71,7 +69,7 @@ public record RopeSyncPayload(List<Link> links)
             Endpoint first = readEndpoint(buf);
             Endpoint second = readEndpoint(buf);
 
-            boolean slack = buf.readBoolean();
+            float slack = buf.readFloat();
 
             links.add(new Link(first, second, slack));
         }
@@ -113,11 +111,19 @@ public record RopeSyncPayload(List<Link> links)
     public record Link(
             Endpoint first,
             Endpoint second,
-            boolean slack
+            float slack
     ) {
-        // Совместимость с прежними местами создания Link.
+        public Link {
+            slack = Math.max(0.0f, Math.min(1.0f, slack));
+        }
+
         public Link(Endpoint first, Endpoint second) {
-            this(first, second, false);
+            this(first, second, 0.0f);
+        }
+
+        // Совместимость с прежними местами создания Link.
+        public Link(Endpoint first, Endpoint second, boolean slack) {
+            this(first, second, slack ? 1.0f : 0.0f);
         }
     }
 

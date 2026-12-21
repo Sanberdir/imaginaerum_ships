@@ -43,6 +43,7 @@ import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 
+import org.joml.Matrix3f;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
 
@@ -217,7 +218,8 @@ public final class RopeStrandRenderer {
         // -----------------------------------------------------
 
         for (RopeSyncPayload.Link link : links) {
-
+            float renderSlack =
+                    ClientRopeConnections.getRenderSlack(link);
             Vec3 start = resolveEndpoint(
                     level,
                     link.first(),
@@ -249,14 +251,7 @@ public final class RopeStrandRenderer {
                     link.first().shipUuid() == null
                             && link.second().shipUuid() == null;
 
-            // -----------------------------------------------------
-// ВЫБОР СИСТЕМЫ КООРДИНАТ И КОЛЛИЗИЙ
-// -----------------------------------------------------
-
             ShipEntity ropeShip = findSharedShip(level, link);
-
-            Vec3 curveStart = start;
-            Vec3 curveEnd = end;
 
             BlockGetter collisionBlocks = null;
 
@@ -264,9 +259,13 @@ public final class RopeStrandRenderer {
                     link.first().shipUuid() == null
                             && link.second().shipUuid() == null;
 
+// Кривая корабельного каната строится в локальных координатах.
+// Мировой канат — непосредственно в мировых координатах.
+            Vec3 curveStart = start;
+            Vec3 curveEnd = end;
+
             if (ropeShip != null && ropeShip.getPlot() != null) {
 
-                // Получаем реальные состояния обоих кнехтов корабля.
                 BlockState firstState =
                         ropeShip.getShipBlockState(link.first().localPos());
 
@@ -276,7 +275,6 @@ public final class RopeStrandRenderer {
                 if (firstState.getBlock() instanceof KxentBlock
                         && secondState.getBlock() instanceof KxentBlock) {
 
-                    // Строим кривую в локальных координатах корабля.
                     curveStart = Vec3.atCenterOf(
                             link.first().localPos()
                     ).add(getAttachmentOffset(firstState));
@@ -285,20 +283,15 @@ public final class RopeStrandRenderer {
                             link.second().localPos()
                     ).add(getAttachmentOffset(secondState));
 
-                    if (link.slack()) {
+                    if (renderSlack > 0.001f){
                         collisionBlocks = new ShipBlockGetter(ropeShip);
                     }
                 }
 
-            } else if (bothWorld && link.slack()) {
+            } else if (bothWorld && renderSlack > 0.001f){
 
-                // Обычный мир — используем реальные мировые блоки.
                 collisionBlocks = level;
             }
-
-// -----------------------------------------------------
-// RENDER
-// -----------------------------------------------------
 
             renderRope(
                     jointQuads,
@@ -308,7 +301,7 @@ public final class RopeStrandRenderer {
                     curveStart,
                     curveEnd,
                     cameraPosition,
-                    link.slack(),
+                    renderSlack,
                     collisionBlocks,
                     ropeShip,
                     partialTick
@@ -467,10 +460,11 @@ public final class RopeStrandRenderer {
             Vec3 start,
             Vec3 end,
             Vec3 camera,
-            boolean slack,
+            float slackAmount,
             BlockGetter collisionBlocks,
             ShipEntity renderShip,
             float partialTick
+
     ) {
         double distance = start.distanceTo(end);
 
@@ -478,9 +472,8 @@ public final class RopeStrandRenderer {
             return;
         }
 
-        double sag = slack
-                ? Math.min(1.25, distance * 0.16)
-                : 0.0;
+        double sag = Math.min(1.25, distance * 0.16)
+                * Math.max(0.0f, Math.min(1.0f, slackAmount));
 
         // Для корабля точки находятся в локальных координатах,
         // для мира — в мировых.
@@ -882,16 +875,43 @@ public final class RopeStrandRenderer {
      * Поворачивает модель вдоль конкретного участка каната.
      */
     private static Quaternionf rotationFromDirection(Vec3 direction) {
-        return new Quaternionf().rotationTo(
-                new Vector3f(1, 0, 0),
-                new Vector3f(
-                        (float) direction.x,
-                        (float) direction.y,
-                        (float) direction.z
-                )
-        );
-    }
 
+        Vector3f x = new Vector3f(
+                (float) direction.x,
+                (float) direction.y,
+                (float) direction.z
+        ).normalize();
+
+        // Используем постоянное мировое направление вверх.
+        Vector3f referenceUp = new Vector3f(0, 1, 0);
+
+        // Строим боковую ось перпендикулярно канату.
+        Vector3f z = new Vector3f(x).cross(referenceUp);
+
+        // Защита для почти вертикального направления.
+        if (z.lengthSquared() < 0.000001f) {
+            referenceUp.set(0, 0, 1);
+            z.set(x).cross(referenceUp);
+        }
+
+        z.normalize();
+
+        // Вторая поперечная ось.
+        Vector3f y = new Vector3f(z)
+                .cross(x)
+                .normalize();
+
+        // Стабильный базис:
+        // X — вдоль каната.
+        // Y — вверх относительно каната.
+        // Z — поперёк каната.
+        Matrix3f basis = new Matrix3f()
+                .setColumn(0, x)
+                .setColumn(1, y)
+                .setColumn(2, z);
+
+        return new Quaternionf().setFromNormalized(basis);
+    }
     // =========================================================
     // RENDER JOINT
     // =========================================================
