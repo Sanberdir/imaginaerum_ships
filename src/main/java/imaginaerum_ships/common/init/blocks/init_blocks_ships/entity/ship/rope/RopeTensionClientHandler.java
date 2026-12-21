@@ -2,8 +2,6 @@ package imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.rope;
 
 import imaginaerum_ships.ImaginaerumShips;
 
-import imaginaerum_ships.common.init.blocks.init_blocks_ships.custom.KxentBlock;
-
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
@@ -22,7 +20,7 @@ import net.neoforged.neoforge.network.PacketDistributor;
 )
 public final class RopeTensionClientHandler {
 
-    private static final int PACKET_INTERVAL = 3;
+    private static final int PACKET_INTERVAL = 8;
 
     private static BlockPos lastPos;
     private static boolean lastSlack;
@@ -34,7 +32,6 @@ public final class RopeTensionClientHandler {
     public static void onClientTick(ClientTickEvent.Pre event) {
 
         Minecraft mc = Minecraft.getInstance();
-
         LocalPlayer player = mc.player;
 
         if (player == null
@@ -48,26 +45,15 @@ public final class RopeTensionClientHandler {
             return;
         }
 
-        if (!(mc.hitResult instanceof BlockHitResult hit)
-                || hit.getType() != HitResult.Type.BLOCK) {
+        // Для обычного мира берём позицию из стандартного RayTrace.
+        // Для корабля сервер самостоятельно определит попадание через ShipRaycast.
+        BlockPos pos = BlockPos.ZERO;
 
-            reset();
-            return;
+        if (mc.hitResult instanceof BlockHitResult hit
+                && hit.getType() == HitResult.Type.BLOCK) {
+            pos = hit.getBlockPos().immutable();
         }
 
-        BlockPos pos = hit.getBlockPos();
-
-        if (!(mc.level.getBlockState(pos).getBlock() instanceof KxentBlock)) {
-            reset();
-            return;
-        }
-
-        if (!isConnectedWorld(pos)) {
-            reset();
-            return;
-        }
-
-        // Shift — ослабление, обычное удержание — натяжение.
         boolean slack = player.isShiftKeyDown();
 
         boolean changedTarget =
@@ -84,34 +70,12 @@ public final class RopeTensionClientHandler {
         }
 
         PacketDistributor.sendToServer(
-                new RopeTensionPayload(
-                        pos.immutable(),
-                        slack
-                )
+                new RopeTensionPayload(pos, slack)
         );
 
-        lastPos = pos.immutable();
+        lastPos = pos;
         lastSlack = slack;
         packetCooldown = PACKET_INTERVAL;
-    }
-
-    private static boolean isConnectedWorld(BlockPos pos) {
-
-        for (RopeSyncPayload.Link link :
-                ClientRopeConnections.getLinks()) {
-
-            if (link.first().shipUuid() == null
-                    && link.first().storagePos().equals(pos)) {
-                return true;
-            }
-
-            if (link.second().shipUuid() == null
-                    && link.second().storagePos().equals(pos)) {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     private static void reset() {

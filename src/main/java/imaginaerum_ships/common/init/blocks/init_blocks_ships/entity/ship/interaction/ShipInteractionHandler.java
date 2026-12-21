@@ -100,10 +100,13 @@ public final class ShipInteractionHandler {
         BlockState clicked = level.getBlockState(plotPos);
 
         if (clicked.isAir()) {
-            System.out.println("[SHIP PLACE SERVER] Clicked block is air");
             return;
         }
-
+        if (clicked.getBlock() instanceof KxentBlock
+                && player.getMainHandItem().isEmpty()
+                && player.getOffhandItem().isEmpty()) {
+            return;
+        }
         // =====================================================
         // ROPE TENSION / SLACK
         // =====================================================

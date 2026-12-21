@@ -32,13 +32,7 @@ public final class RopeConnectionsSavedData extends SavedData {
                     RopeConnectionsSavedData::new,
                     RopeConnectionsSavedData::load
             );
-    private static final float[] SLACK_STAGES = {
-            0.0f,
-            0.25f,
-            0.50f,
-            0.75f,
-            1.0f
-    };
+
     private final Map<UUID, RopeSyncPayload.Link> links =
             new LinkedHashMap<>();
 
@@ -426,55 +420,17 @@ public final class RopeConnectionsSavedData extends SavedData {
         return true;
     }
     /**
-     * Мгновенное изменение режима.
-     * Оставляем только для корабельных соединений.
+     * Устаревший путь изменения натяжения.
+     *
+     * Все соединения теперь изменяются только через RopeTensionHandler.
      */
+    @Deprecated
     public boolean setSlack(
             ServerLevel level,
             BlockPos endpoint,
             boolean slack
     ) {
-        UUID id = endpointToLink.get(endpoint);
-
-        if (id == null) {
-            return false;
-        }
-
-        RopeSyncPayload.Link link = links.get(id);
-
-        if (link == null) {
-            return false;
-        }
-
-        // Обычный мир изменяется исключительно через adjustSlack().
-        // Не позволяем мгновенно сбрасывать его натяжение.
-        if (link.first().shipUuid() == null
-                && link.second().shipUuid() == null) {
-
-            System.out.println(
-                    "[ROPE BLOCKED WORLD SET] " +
-                            link.slack() + " -> " + (slack ? 1.0f : 0.0f)
-            );
-
-            return false;
-        }
-
-        float amount = slack ? 1.0f : 0.0f;
-
-        double distance = distanceBetween(
-                level,
-                link.first(),
-                link.second()
-        );
-
-        double maximum = MAX_TAUT_LENGTH
-                + (MAX_SLACK_LENGTH - MAX_TAUT_LENGTH) * amount;
-
-        if (!Double.isFinite(distance) || distance > maximum) {
-            return false;
-        }
-
-        return updateSlack(level, id, link, amount);
+        return false;
     }
 
 
@@ -522,53 +478,67 @@ public final class RopeConnectionsSavedData extends SavedData {
                 )
         );
 
-        // Находим минимально допустимую ступень с учётом расстояния между кнехтами.
-        int minStageIndex = 0;
+        // Четыре одинаковых перехода между минимальным
+// допустимым ослаблением и максимальным.
+        float usableRange = 1.0f - minimumSlack;
 
-        while (minStageIndex < SLACK_STAGES.length - 1
-                && SLACK_STAGES[minStageIndex] < minimumSlack - 0.0001f) {
-            minStageIndex++;
+        if (usableRange <= 0.0001f) {
+            return false;
         }
 
-// Находим ближайшую ступень к текущему значению.
-        int currentStageIndex = 0;
-        float closestDistance = Float.MAX_VALUE;
+        float stageSize = usableRange / 4.0f;
 
-        for (int i = 0; i < SLACK_STAGES.length; i++) {
-            float difference = Math.abs(SLACK_STAGES[i] - oldLink.slack());
+// Текущее значение ограничиваем допустимым диапазоном.
+        float currentSlack = Math.max(
+                minimumSlack,
+                Math.min(1.0f, oldLink.slack())
+        );
 
-            if (difference < closestDistance) {
-                closestDistance = difference;
-                currentStageIndex = i;
-            }
-        }
+// Определяем ближайшую ступень.
+        int currentStageIndex = Math.round(
+                (currentSlack - minimumSlack) / stageSize
+        );
 
-// Не позволяем натянуть канат сильнее физически допустимого.
-        currentStageIndex = Math.max(currentStageIndex, minStageIndex);
+        currentStageIndex = Math.max(
+                0,
+                Math.min(4, currentStageIndex)
+        );
 
-// Положительное delta — ослабление.
-// Отрицательное delta — натяжение.
+// Направление изменения.
         int direction = Float.compare(delta, 0.0f);
 
         if (direction == 0) {
             return false;
         }
 
+// Переходим ровно на одну ступень.
         int nextStageIndex = Math.max(
-                minStageIndex,
-                Math.min(SLACK_STAGES.length - 1, currentStageIndex + direction)
+                0,
+                Math.min(4, currentStageIndex + direction)
         );
 
-        float nextSlack = SLACK_STAGES[nextStageIndex];
+        float nextSlack = nextStageIndex == 4
+                ? 1.0f
+                : minimumSlack + stageSize * nextStageIndex;
 
         if (Math.abs(nextSlack - oldLink.slack()) < 0.0001f) {
             return false;
         }
+        boolean sameShip =
+                oldLink.first().shipUuid() != null
+                        && oldLink.first().shipUuid().equals(
+                        oldLink.second().shipUuid()
+                );
+
         System.out.println(
-                "[ROPE STAGE] " +
-                        oldLink.slack() + " -> " +
-                        nextSlack +
-                        " | minimum=" + minimumSlack
+                "[ROPE DEBUG]"
+                        + " shipA=" + oldLink.first().shipUuid()
+                        + " shipB=" + oldLink.second().shipUuid()
+                        + " sameShip=" + sameShip
+                        + " distance=" + distance
+                        + " minimum=" + minimumSlack
+                        + " old=" + oldLink.slack()
+                        + " next=" + nextSlack
         );
         return updateSlack(
                 level,
