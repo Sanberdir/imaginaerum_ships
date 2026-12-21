@@ -284,12 +284,10 @@ public final class RopeStrandRenderer {
                             link.second().localPos()
                     ).add(getAttachmentOffset(secondState));
 
-                    if (renderSlack > 0.001f){
-                        collisionBlocks = new ShipBlockGetter(ropeShip);
-                    }
+                    collisionBlocks = new ShipBlockGetter(ropeShip);
                 }
 
-            } else if (bothWorld && renderSlack > 0.001f){
+            } else if (bothWorld) {
 
                 collisionBlocks = level;
             }
@@ -1364,16 +1362,25 @@ public final class RopeStrandRenderer {
                         normalZ
                 );
     }
+
     private static final class RopeCurve {
 
-        private static final int SAMPLES = 96;
+        private static final int SAMPLES = 192;
 
-        private static final double SURFACE_CLEARANCE = 0.13;
-        private static final double MAX_SURFACE_LIFT = 1.5;
-        private static final double EDGE_EPSILON = 0.025;
+        private static final int MAX_COLLISION_PASSES = 12;
+        private static final int MAX_VERTICAL_LIFT_STEPS = 24;
+        private static final int SMOOTH_PASSES = 4;
 
-        private final Vec3[] points =
-                new Vec3[SAMPLES + 1];
+        private static final double SURFACE_CLEARANCE = 0.02;
+        private static final double COLLISION_MARGIN = 0.01;
+        private static final double COLLISION_EPSILON = 0.00001;
+
+        private static final double MIN_RAMP_LENGTH = 0.45;
+        private static final double BASE_RAMP_LENGTH = 0.55;
+        private static final double RAMP_PER_BLOCK = 1.35;
+        private static final double MAX_RAMP_LENGTH = 3.0;
+
+        private final Vec3[] points = new Vec3[SAMPLES + 1];
 
         private final double[] accumulatedLength =
                 new double[SAMPLES + 1];
@@ -1392,41 +1399,147 @@ public final class RopeStrandRenderer {
             this.renderShip = renderShip;
             this.partialTick = partialTick;
 
-            // Сначала строим свободную кривую.
+            Vec3[] freePoints = new Vec3[SAMPLES + 1];
+
+            double[] freeDistances = new double[SAMPLES + 1];
+            double[] requiredHeights = new double[SAMPLES + 1];
+
+            double[] heightProfile = new double[SAMPLES + 1];
+
+            // -------------------------------------------------
+            // 1. СТРОИМ ИСХОДНУЮ СВОБОДНУЮ КРИВУЮ
+            // -------------------------------------------------
+
             for (int i = 0; i <= SAMPLES; i++) {
 
                 double t = (double) i / SAMPLES;
 
-                Vec3 point = createFreePoint(
+                freePoints[i] = createFreePoint(
                         start,
                         end,
                         sag,
                         t
                 );
 
-                // Проверку препятствий выполняем только для
-                // внутренней части каната, не для самих креплений.
-                if (collisionBlocks != null
-                        && i > 2
-                        && i < SAMPLES - 2) {
+                requiredHeights[i] = Double.NEGATIVE_INFINITY;
 
-                    point = restOnBlocks(
-                            collisionBlocks,
-                            point
+                heightProfile[i] = freePoints[i].y;
+            }
+
+            // -------------------------------------------------
+            // 2. ДЛИНА ИСХОДНОЙ КРИВОЙ
+            // -------------------------------------------------
+
+            freeDistances[0] = 0.0;
+
+            for (int i = 1; i <= SAMPLES; i++) {
+
+                freeDistances[i] =
+                        freeDistances[i - 1]
+                                + freePoints[i - 1].distanceTo(
+                                freePoints[i]
+                        );
+            }
+
+            // -------------------------------------------------
+            // 3. ПОИСК СТОЛКНОВЕНИЙ И ПОСТРОЕНИЕ ПРОФИЛЯ
+            // -------------------------------------------------
+
+            if (collisionBlocks != null) {
+
+                for (int pass = 0; pass < MAX_COLLISION_PASSES; pass++) {
+
+                    boolean foundCollision = false;
+
+                    for (int i = 3; i < SAMPLES - 2; i++) {
+
+                        Vec3 candidate = new Vec3(
+                                freePoints[i].x,
+                                heightProfile[i],
+                                freePoints[i].z
+                        );
+
+                        // Размеры учитывают:
+                        // - поворот кубической модели joint;
+                        // - толщину участка между соседними точками;
+                        // - небольшой дополнительный запас.
+
+                        Vec3 halfExtents = getCollisionHalfExtents(
+                                freePoints,
+                                heightProfile,
+                                i
+                        );
+
+                        double requiredY = requiredClearanceHeight(
+                                collisionBlocks,
+                                candidate,
+                                halfExtents.x,
+                                halfExtents.y,
+                                halfExtents.z
+                        );
+
+                        if (!Double.isFinite(requiredY)) {
+                            continue;
+                        }
+
+                        if (requiredY <= heightProfile[i] + COLLISION_EPSILON) {
+                            continue;
+                        }
+
+                        requiredHeights[i] = Math.max(
+                                requiredHeights[i],
+                                requiredY
+                        );
+
+                        foundCollision = true;
+                    }
+
+                    if (!foundCollision) {
+                        break;
+                    }
+
+                    // После обнаружения препятствий пересобираем
+                    // всю кривую, а не просто поднимаем одну точку.
+
+                    heightProfile = buildHeightProfile(
+                            freePoints,
+                            freeDistances,
+                            requiredHeights
                     );
                 }
-
-                points[i] = point;
             }
+
+            // -------------------------------------------------
+            // 4. СОЗДАЁМ ИТОГОВЫЕ ТОЧКИ
+            // -------------------------------------------------
+
+            for (int i = 0; i <= SAMPLES; i++) {
+
+                points[i] = new Vec3(
+                        freePoints[i].x,
+                        heightProfile[i],
+                        freePoints[i].z
+                );
+            }
+
+            // -------------------------------------------------
+            // 5. ПЕРЕСЧИТЫВАЕМ ДЛИНУ УЖЕ ИЗОГНУТОГО КАНАТА
+            // -------------------------------------------------
 
             accumulatedLength[0] = 0.0;
 
             for (int i = 1; i <= SAMPLES; i++) {
+
                 accumulatedLength[i] =
                         accumulatedLength[i - 1]
                                 + points[i - 1].distanceTo(points[i]);
             }
         }
+
+
+        // =====================================================
+        // FREE CURVE
+        // =====================================================
 
         private static Vec3 createFreePoint(
                 Vec3 start,
@@ -1444,119 +1557,401 @@ public final class RopeStrandRenderer {
             return linear.add(0.0, -drop, 0.0);
         }
 
+
+        // =====================================================
+        // COLLISION BOUNDS
+        // =====================================================
+
         /**
-         * Поднимает канат до верхней поверхности
-         * ближайшей подходящей коллизионной формы.
+         * Получает размеры ограничивающего параллелепипеда
+         * для модели rope_joint в текущем направлении каната.
          *
-         * Координаты point и blockPos принадлежат
-         * одному пространству: миру или локальному ShipPlot.
+         * Дополнительно расширяет его на половину расстояния
+         * до соседних точек, чтобы проверять также пространство
+         * между точками кривой.
          */
-        private static Vec3 restOnBlocks(
-                BlockGetter blocks,
-                Vec3 point
+        private static Vec3 getCollisionHalfExtents(
+                Vec3[] basePoints,
+                double[] heights,
+                int index
         ) {
-            int centerX = (int) Math.floor(point.x);
-            int centerY = (int) Math.floor(point.y);
-            int centerZ = (int) Math.floor(point.z);
+            int previousIndex = Math.max(0, index - 1);
+            int nextIndex = Math.min(SAMPLES, index + 1);
 
-            // Соседние столбцы проверяем только рядом
-            // с границей блока.
-            double fractionX = point.x - centerX;
-            double fractionZ = point.z - centerZ;
+            Vec3 previous = new Vec3(
+                    basePoints[previousIndex].x,
+                    heights[previousIndex],
+                    basePoints[previousIndex].z
+            );
 
-            int minX = fractionX < EDGE_EPSILON
-                    ? centerX - 1
-                    : centerX;
+            Vec3 current = new Vec3(
+                    basePoints[index].x,
+                    heights[index],
+                    basePoints[index].z
+            );
 
-            int maxX = fractionX > 1.0 - EDGE_EPSILON
-                    ? centerX + 1
-                    : centerX;
+            Vec3 next = new Vec3(
+                    basePoints[nextIndex].x,
+                    heights[nextIndex],
+                    basePoints[nextIndex].z
+            );
 
-            int minZ = fractionZ < EDGE_EPSILON
-                    ? centerZ - 1
-                    : centerZ;
+            Vec3 tangent = next.subtract(previous);
 
-            int maxZ = fractionZ > 1.0 - EDGE_EPSILON
-                    ? centerZ + 1
-                    : centerZ;
+            if (tangent.lengthSqr() < 0.000001) {
+                tangent = new Vec3(1.0, 0.0, 0.0);
+            } else {
+                tangent = tangent.normalize();
+            }
 
-            double highestSurface =
-                    Double.NEGATIVE_INFINITY;
+            Quaternionf rotation = rotationFromDirection(tangent);
 
-            // Ищем поверхность в пределах предполагаемого провисания.
-            for (int x = minX; x <= maxX; x++) {
-                for (int z = minZ; z <= maxZ; z++) {
+            Vector3f axisX = rotation.transform(
+                    new Vector3f(1.0f, 0.0f, 0.0f)
+            );
 
-                    for (int y = centerY - 2; y <= centerY + 1; y++) {
+            Vector3f axisY = rotation.transform(
+                    new Vector3f(0.0f, 1.0f, 0.0f)
+            );
 
-                        BlockPos pos = new BlockPos(x, y, z);
+            Vector3f axisZ = rotation.transform(
+                    new Vector3f(0.0f, 0.0f, 1.0f)
+            );
 
-                        BlockState state = blocks.getBlockState(pos);
+            // Проекция куба joint на мировые оси.
+            double extentX = JOINT_HALF * (
+                    Math.abs(axisX.x)
+                            + Math.abs(axisY.x)
+                            + Math.abs(axisZ.x)
+            );
 
-                        if (state.isAir()) {
-                            continue;
-                        }
+            double extentY = JOINT_HALF * (
+                    Math.abs(axisX.y)
+                            + Math.abs(axisY.y)
+                            + Math.abs(axisZ.y)
+            );
 
-                        VoxelShape shape = state.getCollisionShape(
-                                blocks,
-                                pos,
-                                CollisionContext.empty()
-                        );
+            double extentZ = JOINT_HALF * (
+                    Math.abs(axisX.z)
+                            + Math.abs(axisY.z)
+                            + Math.abs(axisZ.z)
+            );
 
-                        if (shape.isEmpty()) {
-                            continue;
-                        }
+            double previousStep =
+                    current.distanceTo(previous);
 
-                        for (AABB box : shape.toAabbs()) {
+            double nextStep =
+                    current.distanceTo(next);
 
-                            double minBoxX = x + box.minX;
-                            double maxBoxX = x + box.maxX;
+            double sweep = Math.max(
+                    previousStep,
+                    nextStep
+            ) * 0.5 + COLLISION_MARGIN;
 
-                            double minBoxZ = z + box.minZ;
-                            double maxBoxZ = z + box.maxZ;
+            return new Vec3(
+                    extentX + sweep,
+                    extentY + sweep,
+                    extentZ + sweep
+            );
+        }
 
-                            // Точка каната должна находиться
-                            // над фактической поверхностью формы.
-                            if (point.x < minBoxX - 0.001
-                                    || point.x > maxBoxX + 0.001
-                                    || point.z < minBoxZ - 0.001
-                                    || point.z > maxBoxZ + 0.001) {
+
+        // =====================================================
+        // COLLISION DETECTION
+        // =====================================================
+
+        /**
+         * Проверяет пересечение объёма каната с коллизионными
+         * формами блоков.
+         *
+         * Если канат пересекает блок, поднимает его над верхней
+         * поверхностью. Повторная проверка нужна для случаев,
+         * когда над первым блоком находится следующий блок.
+         */
+        private static double requiredClearanceHeight(
+                BlockGetter blocks,
+                Vec3 point,
+                double halfX,
+                double halfY,
+                double halfZ
+        ) {
+            double centerY = point.y;
+
+            boolean collided = false;
+
+            int minX = (int) Math.floor(point.x - halfX);
+            int maxX = (int) Math.floor(point.x + halfX);
+
+            int minZ = (int) Math.floor(point.z - halfZ);
+            int maxZ = (int) Math.floor(point.z + halfZ);
+
+            for (int iteration = 0;
+                 iteration < MAX_VERTICAL_LIFT_STEPS;
+                 iteration++) {
+
+                double highestSurface =
+                        Double.NEGATIVE_INFINITY;
+
+                int minY = (int) Math.floor(centerY - halfY) - 1;
+                int maxY = (int) Math.floor(centerY + halfY) + 1;
+
+                for (int x = minX; x <= maxX; x++) {
+                    for (int z = minZ; z <= maxZ; z++) {
+
+                        for (int y = minY; y <= maxY; y++) {
+
+                            BlockPos pos = new BlockPos(x, y, z);
+
+                            BlockState state =
+                                    blocks.getBlockState(pos);
+
+                            if (state.isAir()) {
                                 continue;
                             }
 
-                            double surfaceY = y + box.maxY;
+                            VoxelShape shape =
+                                    state.getCollisionShape(
+                                            blocks,
+                                            pos,
+                                            CollisionContext.empty()
+                                    );
 
-                            if (surfaceY <= point.y + 0.015) {
+                            if (shape.isEmpty()) {
                                 continue;
                             }
 
-                            if (surfaceY > point.y + MAX_SURFACE_LIFT) {
-                                continue;
-                            }
+                            for (AABB box : shape.toAabbs()) {
 
-                            highestSurface = Math.max(
-                                    highestSurface,
-                                    surfaceY
-                            );
+                                double minBoxX = x + box.minX;
+                                double maxBoxX = x + box.maxX;
+
+                                double minBoxY = y + box.minY;
+                                double maxBoxY = y + box.maxY;
+
+                                double minBoxZ = z + box.minZ;
+                                double maxBoxZ = z + box.maxZ;
+
+                                // Проверка пересечения по X.
+                                if (point.x + halfX < minBoxX - COLLISION_EPSILON
+                                        || point.x - halfX > maxBoxX + COLLISION_EPSILON) {
+                                    continue;
+                                }
+
+                                // Проверка пересечения по Z.
+                                if (point.z + halfZ < minBoxZ - COLLISION_EPSILON
+                                        || point.z - halfZ > maxBoxZ + COLLISION_EPSILON) {
+                                    continue;
+                                }
+
+                                // Проверка пересечения по Y.
+                                if (centerY + halfY <= minBoxY + COLLISION_EPSILON
+                                        || centerY - halfY >= maxBoxY - COLLISION_EPSILON) {
+                                    continue;
+                                }
+
+                                highestSurface = Math.max(
+                                        highestSurface,
+                                        maxBoxY
+                                );
+                            }
                         }
                     }
                 }
+
+                // В текущем положении столкновений больше нет.
+                if (highestSurface == Double.NEGATIVE_INFINITY) {
+                    break;
+                }
+
+                collided = true;
+
+                // Поднимаем центр каната над самой высокой
+                // поверхностью, которой он сейчас касается.
+                double nextCenterY =
+                        highestSurface
+                                + halfY
+                                + SURFACE_CLEARANCE;
+
+                if (nextCenterY <= centerY + COLLISION_EPSILON) {
+                    break;
+                }
+
+                centerY = nextCenterY;
             }
 
-            if (highestSurface == Double.NEGATIVE_INFINITY) {
-                return point;
-            }
-
-            return new Vec3(
-                    point.x,
-                    highestSurface + SURFACE_CLEARANCE,
-                    point.z
-            );
+            return collided
+                    ? centerY
+                    : Double.NEGATIVE_INFINITY;
         }
+
+
+        // =====================================================
+        // SMOOTH HEIGHT PROFILE
+        // =====================================================
+
+        /**
+         * Создаёт плавный подъём и спуск вокруг препятствий.
+         *
+         * Вместо резкого изменения высоты одной точки
+         * распределяет подъём на соседние участки кривой.
+         */
+        private static double[] buildHeightProfile(
+                Vec3[] freePoints,
+                double[] distances,
+                double[] requiredHeights
+        ) {
+            double[] profile = new double[SAMPLES + 1];
+
+            boolean hasConstraints = false;
+
+            for (int i = 0; i <= SAMPLES; i++) {
+
+                profile[i] = freePoints[i].y;
+
+                if (Double.isFinite(requiredHeights[i])
+                        && requiredHeights[i] > freePoints[i].y + COLLISION_EPSILON) {
+                    hasConstraints = true;
+                }
+            }
+
+            if (!hasConstraints) {
+                return profile;
+            }
+
+            // -------------------------------------------------
+            // ПЛАВНО РАСПРОСТРАНЯЕМ ПОДЪЁМ
+            // -------------------------------------------------
+
+            for (int j = 3; j < SAMPLES - 2; j++) {
+
+                if (!Double.isFinite(requiredHeights[j])) {
+                    continue;
+                }
+
+                double lift =
+                        requiredHeights[j] - freePoints[j].y;
+
+                if (lift <= COLLISION_EPSILON) {
+                    continue;
+                }
+
+                // Чем выше препятствие, тем длиннее подъём.
+                double rampLength = Math.max(
+                        MIN_RAMP_LENGTH,
+                        BASE_RAMP_LENGTH + lift * RAMP_PER_BLOCK
+                );
+
+                rampLength = Math.min(
+                        rampLength,
+                        MAX_RAMP_LENGTH
+                );
+
+                for (int i = 0; i <= SAMPLES; i++) {
+
+                    double distance = Math.abs(
+                            distances[i] - distances[j]
+                    );
+
+                    if (distance >= rampLength) {
+                        continue;
+                    }
+
+                    double t = distance / rampLength;
+
+                    // Smoothstep:
+                    // плавный вход и выход без резкого изменения наклона.
+                    double smooth = t * t * (3.0 - 2.0 * t);
+
+                    double influence = 1.0 - smooth;
+
+                    double candidateY =
+                            freePoints[i].y + lift * influence;
+
+                    profile[i] = Math.max(
+                            profile[i],
+                            candidateY
+                    );
+                }
+            }
+
+            // Сами точки столкновения должны оставаться
+            // выше найденной поверхности.
+            for (int i = 3; i < SAMPLES - 2; i++) {
+
+                if (Double.isFinite(requiredHeights[i])) {
+
+                    profile[i] = Math.max(
+                            profile[i],
+                            requiredHeights[i]
+                    );
+                }
+            }
+
+            // Крепления не перемещаем.
+            profile[0] = freePoints[0].y;
+            profile[SAMPLES] = freePoints[SAMPLES].y;
+
+            // -------------------------------------------------
+            // ДОПОЛНИТЕЛЬНОЕ СГЛАЖИВАНИЕ
+            // -------------------------------------------------
+
+            for (int pass = 0; pass < SMOOTH_PASSES; pass++) {
+
+                double[] next = profile.clone();
+
+                for (int i = 1; i < SAMPLES; i++) {
+
+                    double average =
+                            profile[i - 1] * 0.25
+                                    + profile[i] * 0.50
+                                    + profile[i + 1] * 0.25;
+
+                    double minimumY = freePoints[i].y;
+
+                    if (Double.isFinite(requiredHeights[i])) {
+                        minimumY = Math.max(
+                                minimumY,
+                                requiredHeights[i]
+                        );
+                    }
+
+                    next[i] = Math.max(
+                            minimumY,
+                            average
+                    );
+                }
+
+                next[0] = freePoints[0].y;
+                next[SAMPLES] = freePoints[SAMPLES].y;
+
+                profile = next;
+            }
+
+            // Последняя гарантия: точки столкновения не должны
+            // опуститься ниже поверхности после сглаживания.
+            for (int i = 3; i < SAMPLES - 2; i++) {
+
+                if (Double.isFinite(requiredHeights[i])) {
+
+                    profile[i] = Math.max(
+                            profile[i],
+                            requiredHeights[i]
+                    );
+                }
+            }
+
+            return profile;
+        }
+
+
+        // =====================================================
+        // DISTANCE
+        // =====================================================
 
         private double length() {
             return accumulatedLength[SAMPLES];
         }
+
 
         private double parameterAtDistance(double distance) {
 
@@ -1594,10 +1989,11 @@ public final class RopeStrandRenderer {
             return (low + alpha) / SAMPLES;
         }
 
-        /**
-         * Получает точку в исходном пространстве:
-         * ShipPlot для корабля, обычный мир для остальных.
-         */
+
+        // =====================================================
+        // POINT ON CURVE
+        // =====================================================
+
         private Vec3 pointAtT(double t) {
 
             double sample = Math.max(
@@ -1618,9 +2014,11 @@ public final class RopeStrandRenderer {
             );
         }
 
-        /**
-         * Преобразует координату ShipPlot в мировую.
-         */
+
+        // =====================================================
+        // SHIP PLOT -> WORLD
+        // =====================================================
+
         private Vec3 toRenderPosition(Vec3 point) {
 
             if (renderShip == null) {
@@ -1641,6 +2039,7 @@ public final class RopeStrandRenderer {
             );
         }
 
+
         private Vec3 pointAtDistance(double distance) {
 
             double t = parameterAtDistance(distance);
@@ -1648,10 +2047,11 @@ public final class RopeStrandRenderer {
             return toRenderPosition(pointAtT(t));
         }
 
-        /**
-         * Касательная вычисляется уже в мировом пространстве,
-         * поэтому учитывается поворот корабля.
-         */
+
+        // =====================================================
+        // TANGENT
+        // =====================================================
+
         private Vec3 tangentAtDistance(double distance) {
 
             double epsilon = Math.min(
@@ -1681,6 +2081,7 @@ public final class RopeStrandRenderer {
             return tangent.normalize();
         }
     }
+
 
     // =========================================================
     // MODEL VERTEX
