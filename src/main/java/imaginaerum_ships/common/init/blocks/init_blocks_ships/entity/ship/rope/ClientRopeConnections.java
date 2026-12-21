@@ -1,3 +1,4 @@
+
 package imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.rope;
 
 import java.util.HashMap;
@@ -6,107 +7,97 @@ import java.util.Map;
 
 public final class ClientRopeConnections {
 
-    // Длительность визуального перехода.
-    private static final long INTERPOLATION_NANOS =
-            140_000_000L;
+    private static volatile List<RopeSyncPayload.Link> links = List.of();
 
-    private static volatile List<RopeSyncPayload.Link> links =
-            List.of();
+    private static final long TRANSITION_DURATION = 350_000_000L;
+
+    private static final float EPSILON = 0.00001f;
 
     private static final Map<LinkKey, SlackTransition> transitions =
             new HashMap<>();
 
-    private ClientRopeConnections() {}
+    private ClientRopeConnections() {
+    }
 
-    /**
-     * Получает актуальное состояние соединений от сервера.
-     */
+    // =========================================================
+    // RECEIVE SERVER STATE
+    // =========================================================
+
     public static synchronized void set(
             List<RopeSyncPayload.Link> newLinks
     ) {
         long now = System.nanoTime();
 
-        Map<LinkKey, SlackTransition> updated =
+        List<RopeSyncPayload.Link> updatedLinks =
+                List.copyOf(newLinks);
+
+        Map<LinkKey, SlackTransition> updatedTransitions =
                 new HashMap<>();
 
-        for (RopeSyncPayload.Link link : newLinks) {
+        for (RopeSyncPayload.Link link : updatedLinks) {
 
-            LinkKey key = new LinkKey(
-                    link.first(),
-                    link.second()
-            );
+            LinkKey key = createKey(link);
+            float target = clamp(link.slack());
 
             SlackTransition previous = transitions.get(key);
 
+            SlackTransition next;
+
             if (previous == null) {
 
-                // Новое соединение сразу получает серверное значение.
-                updated.put(
-                        key,
-                        new SlackTransition(
-                                link.slack(),
-                                link.slack(),
-                                now
-                        )
+                next = new SlackTransition(
+                        target,
+                        target,
+                        now
                 );
 
-                continue;
-            }
+            } else if (Math.abs(previous.to - target) < EPSILON) {
 
-            // Сохраняем текущее отображаемое значение,
-            // чтобы новое обновление не вызывало скачка.
-            float current = previous.getValue(now);
-
-            if (Math.abs(previous.target - link.slack()) > 0.0001f) {
-
-                updated.put(
-                        key,
-                        new SlackTransition(
-                                current,
-                                link.slack(),
-                                now
-                        )
-                );
+                next = previous;
 
             } else {
 
-                updated.put(key, previous);
+                float current = previous.valueAt(now);
+
+                next = new SlackTransition(
+                        current,
+                        target,
+                        now
+                );
             }
+
+            updatedTransitions.put(key, next);
         }
 
         transitions.clear();
-        transitions.putAll(updated);
+        transitions.putAll(updatedTransitions);
 
-        links = List.copyOf(newLinks);
-
-        System.out.println(
-                "[SHIP ROPE CLIENT] Received links: "
-                        + links.size()
-        );
+        links = updatedLinks;
     }
 
-    public static List<RopeSyncPayload.Link> getLinks() {
-        return links;
-    }
+    // =========================================================
+    // RENDER SLACK
+    // =========================================================
 
-    /**
-     * Возвращает плавно интерполируемое значение провисания.
-     */
     public static synchronized float getRenderSlack(
             RopeSyncPayload.Link link
     ) {
-        LinkKey key = new LinkKey(
-                link.first(),
-                link.second()
-        );
-
-        SlackTransition transition = transitions.get(key);
+        SlackTransition transition =
+                transitions.get(createKey(link));
 
         if (transition == null) {
-            return link.slack();
+            return clamp(link.slack());
         }
 
-        return transition.getValue(System.nanoTime());
+        return transition.valueAt(System.nanoTime());
+    }
+
+    // =========================================================
+    // LINKS
+    // =========================================================
+
+    public static List<RopeSyncPayload.Link> getLinks() {
+        return links;
     }
 
     public static synchronized void clear() {
@@ -114,39 +105,90 @@ public final class ClientRopeConnections {
         transitions.clear();
     }
 
+    // =========================================================
+    // LINK IDENTITY
+    // =========================================================
+
+    private static LinkKey createKey(
+            RopeSyncPayload.Link link
+    ) {
+        String first = endpointKey(link.first());
+        String second = endpointKey(link.second());
+
+        if (first.compareTo(second) > 0) {
+            String temp = first;
+            first = second;
+            second = temp;
+        }
+
+        return new LinkKey(first, second);
+    }
+
+    private static String endpointKey(
+            RopeSyncPayload.Endpoint endpoint
+    ) {
+        var storage = endpoint.storagePos();
+        var local = endpoint.localPos();
+
+        String ship = endpoint.shipUuid() == null
+                ? "world"
+                : endpoint.shipUuid().toString();
+
+        return ship
+                + "/" + storage.getX()
+                + "," + storage.getY()
+                + "," + storage.getZ()
+                + "/" + local.getX()
+                + "," + local.getY()
+                + "," + local.getZ();
+    }
+
+    private static float clamp(float value) {
+        return Math.max(0.0f, Math.min(1.0f, value));
+    }
+
+    // =========================================================
+    // TRANSITION
+    // =========================================================
+
     private record LinkKey(
-            RopeSyncPayload.Endpoint first,
-            RopeSyncPayload.Endpoint second
-    ) {}
+            String first,
+            String second
+    ) {
+    }
 
     private static final class SlackTransition {
 
-        private final float start;
-        private final float target;
-        private final long startTime;
+        private final float from;
+        private final float to;
+        private final long startedAt;
 
         private SlackTransition(
-                float start,
-                float target,
-                long startTime
+                float from,
+                float to,
+                long startedAt
         ) {
-            this.start = start;
-            this.target = target;
-            this.startTime = startTime;
+            this.from = from;
+            this.to = to;
+            this.startedAt = startedAt;
         }
 
-        private float getValue(long now) {
+        private float valueAt(long now) {
 
-            float progress = Math.min(
-                    1.0f,
-                    Math.max(
-                            0.0f,
-                            (now - startTime)
-                                    / (float) INTERPOLATION_NANOS
-                    )
+            float progress = (float) (
+                    (double) (now - startedAt)
+                            / TRANSITION_DURATION
             );
 
-            return start + (target - start) * progress;
+            progress = Math.max(
+                    0.0f,
+                    Math.min(1.0f, progress)
+            );
+
+            progress = progress * progress
+                    * (3.0f - 2.0f * progress);
+
+            return from + (to - from) * progress;
         }
     }
 }

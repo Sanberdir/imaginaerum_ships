@@ -59,6 +59,7 @@ final class RopeMeshRenderer {
     static void render(
             ClientLevel level,
             ShipEntity lightShip,
+
             List<BakedQuad> jointQuads,
             List<BakedQuad> segmentQuads,
             VertexConsumer consumer,
@@ -67,6 +68,7 @@ final class RopeMeshRenderer {
             Vec3 end,
             Vec3 camera,
             float slackAmount,
+            Vec3 sagDirection,
             BlockGetter collisionBlocks,
             ShipEntity renderShip,
             float partialTick
@@ -77,41 +79,56 @@ final class RopeMeshRenderer {
             return;
         }
 
-        double sag = Math.min(1.25, distance * 0.16)
+        double maxSag = Math.min(1.25, distance * 0.16);
+
+        double sag = maxSag
                 * Math.max(0.0f, Math.min(1.0f, slackAmount));
 
         RopeCurve curve = new RopeCurve(
                 start,
                 end,
                 sag,
+                sagDirection,
                 collisionBlocks,
                 renderShip,
                 partialTick
         );
 
-        double curveLength = curve.length();
+        double maximumCurveLength = RopeCurve.estimateFreeLength(
+                start,
+                end,
+                sagDirection,
+                maxSag
+        );
 
         int spanCount = Math.max(
                 1,
                 (int) Math.ceil(
-                        curveLength / MAX_JOINT_SPACING - 0.0000001
+                        maximumCurveLength / (MAX_JOINT_SPACING * 0.75)
                 )
         );
 
-        double jointSpacing = curveLength / spanCount;
-
         for (int i = 0; i <= spanCount; i++) {
 
-            double startDistance = jointSpacing * i;
+            // Фиксированный параметр вдоль прямой между кнехтами.
+            double parameter = (double) i / spanCount;
 
-            Vec3 jointPosition =
-                    curve.pointAtDistance(startDistance);
+            // Точное расстояние по текущей кривой до этого joint.
+            double startDistance = curve.distanceAtParameter(
+                    parameter
+            );
 
-            Vec3 tangent =
-                    curve.tangentAtDistance(startDistance);
+            Vec3 jointPosition = curve.pointAtParameter(
+                    parameter
+            );
 
-            Quaternionf rotation =
-                    rotationFromDirection(tangent);
+            Vec3 tangent = curve.tangentAtDistance(
+                    startDistance
+            );
+
+            Quaternionf rotation = rotationFromDirection(
+                    tangent
+            );
 
             renderJoint(
                     level,
@@ -128,8 +145,17 @@ final class RopeMeshRenderer {
                 continue;
             }
 
+            double nextParameter = (double) (i + 1) / spanCount;
+
+            double nextDistance = curve.distanceAtParameter(
+                    nextParameter
+            );
+
+            // Реальная длина участка между соседними joint.
+            double segmentLength = nextDistance - startDistance;
+
             float clipMaxX = (float) (
-                    jointSpacing
+                    segmentLength
                             - JOINT_HALF
                             - SEGMENT_ORIGIN_X
             );

@@ -54,13 +54,18 @@ final class RopeCurve {
             Vec3 start,
             Vec3 end,
             double sag,
+            Vec3 sagDirection,
             BlockGetter collisionBlocks,
             ShipEntity renderShip,
             float partialTick
     ) {
         this.renderShip = renderShip;
         this.partialTick = partialTick;
-
+        Vec3 sagAxis = sagDirection == null
+                || sagDirection.lengthSqr() < 0.000001
+                ? new Vec3(0.0, -1.0, 0.0)
+                : sagDirection.normalize();
+        double effectiveSag = softenSag(start, end, sag);
         Vec3[] freePoints =
                 new Vec3[SAMPLES + 1];
 
@@ -73,6 +78,9 @@ final class RopeCurve {
         double[] heightProfile =
                 new double[SAMPLES + 1];
 
+        double[] straightHeights =
+                new double[SAMPLES + 1];
+
         // -----------------------------------------------------
         // 1. FREE CURVE
         // -----------------------------------------------------
@@ -81,18 +89,20 @@ final class RopeCurve {
 
             double t = (double) i / SAMPLES;
 
+            straightHeights[i] =
+                    start.y + (end.y - start.y) * t;
+
             freePoints[i] = createFreePoint(
                     start,
                     end,
-                    sag,
+                    effectiveSag,
+                    sagAxis,
                     t
             );
 
-            requiredHeights[i] =
-                    Double.NEGATIVE_INFINITY;
+            requiredHeights[i] = Double.NEGATIVE_INFINITY;
 
-            heightProfile[i] =
-                    freePoints[i].y;
+            heightProfile[i] = freePoints[i].y;
         }
 
         // -----------------------------------------------------
@@ -114,7 +124,7 @@ final class RopeCurve {
         // 3. COLLISION PASSES
         // -----------------------------------------------------
 
-        if (collisionBlocks != null) {
+        if (collisionBlocks != null && effectiveSag > 0.000001) {
 
             for (int pass = 0;
                  pass < MAX_COLLISION_PASSES;
@@ -149,7 +159,9 @@ final class RopeCurve {
                     if (!Double.isFinite(requiredY)) {
                         continue;
                     }
-
+                    if (requiredY > straightHeights[i] + COLLISION_EPSILON) {
+                        continue;
+                    }
                     if (requiredY
                             <= heightProfile[i] + COLLISION_EPSILON) {
                         continue;
@@ -170,7 +182,8 @@ final class RopeCurve {
                 heightProfile = buildHeightProfile(
                         freePoints,
                         freeDistances,
-                        requiredHeights
+                        requiredHeights,
+                        straightHeights
                 );
             }
         }
@@ -181,9 +194,17 @@ final class RopeCurve {
 
         for (int i = 0; i <= SAMPLES; i++) {
 
+            double finalY = Math.max(
+                    freePoints[i].y,
+                    Math.min(
+                            straightHeights[i],
+                            heightProfile[i]
+                    )
+            );
+
             points[i] = new Vec3(
                     freePoints[i].x,
-                    heightProfile[i],
+                    finalY,
                     freePoints[i].z
             );
         }
@@ -213,23 +234,41 @@ final class RopeCurve {
             Vec3 start,
             Vec3 end,
             double sag,
+            Vec3 sagDirection,
             double t
     ) {
         Vec3 linear = start.add(
                 end.subtract(start).scale(t)
         );
 
-        double drop =
-                4.0 * sag * t * (1.0 - t);
+        double drop = 4.0 * sag * t * (1.0 - t);
 
         return linear.add(
-                0.0,
-                -drop,
-                0.0
+                sagDirection.scale(drop)
         );
     }
 
+    private static double softenSag(
+            Vec3 start,
+            Vec3 end,
+            double sag
+    ) {
+        double maxSag = Math.min(
+                1.25,
+                start.distanceTo(end) * 0.16
+        );
 
+        if (maxSag <= 0.000001) {
+            return 0.0;
+        }
+
+        double slack = Math.max(
+                0.0,
+                Math.min(1.0, sag / maxSag)
+        );
+
+        return maxSag * Math.pow(slack, 1.5);
+    }
     // =========================================================
     // COLLISION BOUNDS
     // =========================================================
@@ -479,7 +518,8 @@ final class RopeCurve {
     private static double[] buildHeightProfile(
             Vec3[] freePoints,
             double[] distances,
-            double[] requiredHeights
+            double[] requiredHeights,
+            double[] straightHeights
     ) {
         double[] profile =
                 new double[SAMPLES + 1];
@@ -548,8 +588,10 @@ final class RopeCurve {
                 double influence =
                         1.0 - smooth;
 
-                double candidateY =
-                        freePoints[i].y + lift * influence;
+                double candidateY = Math.min(
+                        straightHeights[i],
+                        freePoints[i].y + lift * influence
+                );
 
                 profile[i] = Math.max(
                         profile[i],
@@ -568,7 +610,10 @@ final class RopeCurve {
 
                 profile[i] = Math.max(
                         profile[i],
-                        requiredHeights[i]
+                        Math.min(
+                                requiredHeights[i],
+                                straightHeights[i]
+                        )
                 );
             }
         }
@@ -604,9 +649,9 @@ final class RopeCurve {
                     );
                 }
 
-                next[i] = Math.max(
-                        minimumY,
-                        average
+                next[i] = Math.min(
+                        straightHeights[i],
+                        Math.max(minimumY, average)
                 );
             }
 
@@ -626,7 +671,10 @@ final class RopeCurve {
 
                 profile[i] = Math.max(
                         profile[i],
-                        requiredHeights[i]
+                        Math.min(
+                                requiredHeights[i],
+                                straightHeights[i]
+                        )
                 );
             }
         }
@@ -746,6 +794,73 @@ final class RopeCurve {
         );
     }
 
+    // Точка по фиксированному параметру прямого отрезка.
+// 0.0 — начало, 1.0 — конец.
+    Vec3 pointAtParameter(double t) {
+        return toRenderPosition(pointAtT(t));
+    }
+
+
+    // Расстояние вдоль уже построенной кривой
+// до точки с фиксированным параметром.
+    double distanceAtParameter(double t) {
+        t = Math.max(0.0, Math.min(1.0, t));
+
+        double sample = t * SAMPLES;
+
+        int index = Math.min(
+                SAMPLES - 1,
+                (int) Math.floor(sample)
+        );
+
+        double alpha = sample - index;
+
+        return accumulatedLength[index]
+                + (accumulatedLength[index + 1]
+                - accumulatedLength[index]) * alpha;
+    }
+
+
+    static double estimateFreeLength(
+            Vec3 start,
+            Vec3 end,
+            Vec3 sagDirection,
+            double sag
+    ) {
+        sag = softenSag(start, end, sag);
+
+        Vec3 sagAxis = sagDirection == null
+                || sagDirection.lengthSqr() < 0.000001
+                ? new Vec3(0.0, -1.0, 0.0)
+                : sagDirection.normalize();
+
+        Vec3 previous = createFreePoint(
+                start,
+                end,
+                sag,
+                sagAxis,
+                0.0
+        );
+
+        double result = 0.0;
+
+        for (int i = 1; i <= SAMPLES; i++) {
+            double t = (double) i / SAMPLES;
+
+            Vec3 current = createFreePoint(
+                    start,
+                    end,
+                    sag,
+                    sagAxis,
+                    t
+            );
+
+            result += previous.distanceTo(current);
+            previous = current;
+        }
+
+        return result;
+    }
 
     // =========================================================
     // SHIP PLOT -> WORLD

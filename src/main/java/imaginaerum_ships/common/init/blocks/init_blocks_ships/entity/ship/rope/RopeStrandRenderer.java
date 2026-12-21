@@ -192,18 +192,31 @@ public final class RopeStrandRenderer {
 
             Vec3 curveStart = start;
             Vec3 curveEnd = end;
+            BlockState firstState = resolveEndpointState(
+                    level,
+                    link.first()
+            );
 
+            BlockState secondState = resolveEndpointState(
+                    level,
+                    link.second()
+            );
+
+            Vec3 sagDirection = getSagDirection(
+                    firstState,
+                    secondState
+            );
             if (ropeShip != null && ropeShip.getPlot() != null) {
 
-                BlockState firstState =
-                        ropeShip.getShipBlockState(
-                                link.first().localPos()
-                        );
+                firstState = ropeShip.getShipBlockState(
+                        link.first().localPos()
+                );
 
-                BlockState secondState =
-                        ropeShip.getShipBlockState(
-                                link.second().localPos()
-                        );
+                secondState = ropeShip.getShipBlockState(
+                        link.second().localPos()
+                );
+
+                sagDirection = getSagDirection(firstState, secondState);
 
                 if (firstState.getBlock() instanceof KxentBlock
                         && secondState.getBlock() instanceof KxentBlock) {
@@ -239,6 +252,7 @@ public final class RopeStrandRenderer {
                     curveEnd,
                     cameraPosition,
                     renderSlack,
+                    sagDirection,
                     collisionBlocks,
                     ropeShip,
                     partialTick
@@ -414,5 +428,76 @@ public final class RopeStrandRenderer {
                 facing.getStepY(),
                 facing.getStepZ()
         ).scale(0.10);
+    }
+    private static BlockState resolveEndpointState(
+            ClientLevel level,
+            RopeSyncPayload.Endpoint endpoint
+    ) {
+        if (endpoint.shipUuid() != null) {
+            ShipEntity ship = findShip(level, endpoint.shipUuid());
+
+            if (ship == null || ship.isRemoved()) {
+                return null;
+            }
+
+            return ship.getShipBlockState(endpoint.localPos());
+        }
+
+        return level.getBlockState(endpoint.storagePos());
+    }
+
+
+    private static Vec3 getSagDirection(
+            BlockState firstState,
+            BlockState secondState
+    ) {
+        Vec3 first = getWallNormal(firstState);
+        Vec3 second = getWallNormal(secondState);
+
+        // Оба кнехта находятся на стенах.
+        if (first != null && second != null) {
+
+            Vec3 combined = first.add(second);
+
+            if (combined.lengthSqr() > 0.000001) {
+                return combined.normalize();
+            }
+
+            // Если направления противоположны,
+            // используем направление первого кнехта.
+            return first;
+        }
+
+        if (first != null) {
+            return first;
+        }
+
+        if (second != null) {
+            return second;
+        }
+
+        // Кнехты на полу или потолке:
+        // верёвка провисает под действием гравитации.
+        return new Vec3(0.0, -1.0, 0.0);
+    }
+
+
+    private static Vec3 getWallNormal(BlockState state) {
+        if (state == null
+                || !(state.getBlock() instanceof KxentBlock)) {
+            return null;
+        }
+
+        Direction facing = state.getValue(KxentBlock.FACING);
+
+        if (facing.getAxis() == Direction.Axis.Y) {
+            return null;
+        }
+
+        return new Vec3(
+                facing.getStepX(),
+                facing.getStepY(),
+                facing.getStepZ()
+        ).normalize();
     }
 }
