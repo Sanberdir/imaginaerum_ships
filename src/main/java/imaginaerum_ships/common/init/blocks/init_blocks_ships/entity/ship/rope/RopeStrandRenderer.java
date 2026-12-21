@@ -30,6 +30,7 @@ import net.minecraft.util.RandomSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
@@ -292,8 +293,10 @@ public final class RopeStrandRenderer {
 
                 collisionBlocks = level;
             }
-
+            ShipEntity lightShip = resolveLightShip(level, link);
             renderRope(
+                    level,
+                    lightShip,
                     jointQuads,
                     segmentQuads,
                     ropeConsumer,
@@ -313,6 +316,53 @@ public final class RopeStrandRenderer {
         if (rendered) {
             buffers.endBatch(ROPE_RENDER_TYPE);
         }
+    }
+    private static ShipEntity resolveLightShip(
+            ClientLevel level,
+            RopeSyncPayload.Link link
+    ) {
+        UUID first = link.first().shipUuid();
+        UUID second = link.second().shipUuid();
+
+        if (first == null || !first.equals(second)) {
+            return null;
+        }
+
+        return findShip(level, first);
+    }
+    private static int getPackedLight(
+            ClientLevel level,
+            ShipEntity ship,
+            Vec3 worldPosition
+    ) {
+        BlockPos pos;
+
+        if (ship != null
+                && !ship.isRemoved()
+                && ship.getPlot() != null) {
+
+            // Получаем локальную координату точки каната
+            // относительно корабля.
+            pos = BlockPos.containing(
+                    ship.worldToLocal(worldPosition)
+            );
+
+            int blockLight = ship.getShipBlockLight(pos);
+            int skyLight = ship.getShipSkyLight(pos);
+
+            return LightTexture.pack(
+                    blockLight,
+                    skyLight
+            );
+        }
+
+        // Обычный мир.
+        pos = BlockPos.containing(worldPosition);
+
+        return LightTexture.pack(
+                level.getBrightness(LightLayer.BLOCK, pos),
+                level.getBrightness(LightLayer.SKY, pos)
+        );
     }
     private static ShipEntity findSharedShip(
             ClientLevel level,
@@ -453,6 +503,8 @@ public final class RopeStrandRenderer {
 
 
     private static void renderRope(
+            ClientLevel level,
+            ShipEntity lightShip,
             List<BakedQuad> jointQuads,
             List<BakedQuad> segmentQuads,
             VertexConsumer consumer,
@@ -464,7 +516,6 @@ public final class RopeStrandRenderer {
             BlockGetter collisionBlocks,
             ShipEntity renderShip,
             float partialTick
-
     ) {
         double distance = start.distanceTo(end);
 
@@ -475,8 +526,6 @@ public final class RopeStrandRenderer {
         double sag = Math.min(1.25, distance * 0.16)
                 * Math.max(0.0f, Math.min(1.0f, slackAmount));
 
-        // Для корабля точки находятся в локальных координатах,
-        // для мира — в мировых.
         RopeCurve curve = new RopeCurve(
                 start,
                 end,
@@ -511,6 +560,8 @@ public final class RopeStrandRenderer {
                     rotationFromDirection(tangent);
 
             renderJoint(
+                    level,
+                    lightShip,
                     jointQuads,
                     consumer,
                     poseStack,
@@ -539,6 +590,8 @@ public final class RopeStrandRenderer {
             }
 
             renderBentSegment(
+                    level,
+                    lightShip,
                     segmentQuads,
                     consumer,
                     poseStack,
@@ -550,6 +603,8 @@ public final class RopeStrandRenderer {
         }
     }
     private static void renderBentSegment(
+            ClientLevel level,
+            ShipEntity lightShip,
             List<BakedQuad> quads,
             VertexConsumer consumer,
             PoseStack poseStack,
@@ -560,8 +615,6 @@ public final class RopeStrandRenderer {
     ) {
         poseStack.pushPose();
 
-        // Теперь вершины передаются в мировых координатах,
-        // а камера вычитается матрицей.
         poseStack.translate(
                 -camera.x,
                 -camera.y,
@@ -572,6 +625,8 @@ public final class RopeStrandRenderer {
 
         for (BakedQuad quad : quads) {
             renderBentClippedQuad(
+                    level,
+                    lightShip,
                     quad,
                     consumer,
                     pose,
@@ -585,6 +640,8 @@ public final class RopeStrandRenderer {
     }
 
     private static void emitBentVertex(
+            ClientLevel level,
+            ShipEntity lightShip,
             VertexConsumer consumer,
             PoseStack.Pose pose,
             ModelVertex vertex,
@@ -592,11 +649,6 @@ public final class RopeStrandRenderer {
             RopeCurve curve,
             double startDistance
     ) {
-        /*
-         * X определяет положение вершины вдоль каната.
-         * Добавляем SEGMENT_ORIGIN_X, поскольку модель
-         * начинается со смещением на один пиксель.
-         */
         double distanceAlongRope =
                 startDistance
                         + vertex.x
@@ -611,10 +663,6 @@ public final class RopeStrandRenderer {
         Quaternionf rotation =
                 rotationFromDirection(tangent);
 
-        /*
-         * Поперечное сечение модели.
-         * Y и Z преобразуются относительно центра модели.
-         */
         Vector3f offset = rotation.transform(
                 new Vector3f(
                         0.0f,
@@ -629,13 +677,18 @@ public final class RopeStrandRenderer {
                 offset.z
         );
 
-        // Поворачиваем нормаль вместе с поверхностью модели.
         Vector3f normal = rotation.transform(
                 new Vector3f(
                         face.getStepX(),
                         face.getStepY(),
                         face.getStepZ()
                 )
+        );
+
+        int packedLight = getPackedLight(
+                level,
+                lightShip,
+                worldPosition
         );
 
         consumer.addVertex(
@@ -647,7 +700,7 @@ public final class RopeStrandRenderer {
                 .setColor(255, 255, 255, 255)
                 .setUv(vertex.u, vertex.v)
                 .setOverlay(OverlayTexture.NO_OVERLAY)
-                .setLight(LightTexture.FULL_BRIGHT)
+                .setLight(packedLight)
                 .setNormal(
                         pose,
                         normal.x,
@@ -656,6 +709,8 @@ public final class RopeStrandRenderer {
                 );
     }
     private static void renderBentClippedQuad(
+            ClientLevel level,
+            ShipEntity lightShip,
             BakedQuad quad,
             VertexConsumer consumer,
             PoseStack.Pose pose,
@@ -732,23 +787,23 @@ public final class RopeStrandRenderer {
                 ModelVertex third = clipped.get(i + 1);
 
                 emitBentVertex(
-                        consumer, pose, first,
-                        face, curve, startDistance
+                        level, lightShip, consumer, pose,
+                        first, face, curve, startDistance
                 );
 
                 emitBentVertex(
-                        consumer, pose, second,
-                        face, curve, startDistance
+                        level, lightShip, consumer, pose,
+                        second, face, curve, startDistance
                 );
 
                 emitBentVertex(
-                        consumer, pose, third,
-                        face, curve, startDistance
+                        level, lightShip, consumer, pose,
+                        third, face, curve, startDistance
                 );
 
                 emitBentVertex(
-                        consumer, pose, third,
-                        face, curve, startDistance
+                        level, lightShip, consumer, pose,
+                        third, face, curve, startDistance
                 );
             }
         }
@@ -917,6 +972,8 @@ public final class RopeStrandRenderer {
     // =========================================================
 
     private static void renderJoint(
+            ClientLevel level,
+            ShipEntity lightShip,
             List<BakedQuad> quads,
             VertexConsumer consumer,
             PoseStack poseStack,
@@ -934,20 +991,19 @@ public final class RopeStrandRenderer {
 
         poseStack.mulPose(rotation);
 
-        // rope_joint.json:
-        // from [0,0,0]
-        // to   [4,4,4]
-        //
-        // Move its center to the current rope point.
-
         poseStack.translate(
                 -JOINT_HALF,
                 -JOINT_HALF,
                 -JOINT_HALF
         );
 
-        PoseStack.Pose pose =
-                poseStack.last();
+        PoseStack.Pose pose = poseStack.last();
+
+        int packedLight = getPackedLight(
+                level,
+                lightShip,
+                position
+        );
 
         for (BakedQuad quad : quads) {
 
@@ -958,7 +1014,7 @@ public final class RopeStrandRenderer {
                     1.0f,
                     1.0f,
                     1.0f,
-                    LightTexture.FULL_BRIGHT,
+                    packedLight,
                     OverlayTexture.NO_OVERLAY
             );
         }
