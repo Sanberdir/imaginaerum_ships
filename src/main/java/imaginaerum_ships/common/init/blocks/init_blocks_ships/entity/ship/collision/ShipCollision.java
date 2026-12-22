@@ -7,6 +7,7 @@ import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.collis
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.collision.ship_colision.ShipCollisionStepHandler;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.collision.ship_colision.ShipCollisionSupport;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.collision.ship_colision.ShipCollisionTransport;
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.rope.RopeCollisionManager;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.entity.player.Player;
@@ -31,6 +32,12 @@ public final class ShipCollision {
             ShipCollisionPushOut.pushOutOfShips(entity);
         }
 
+        // Переносим сущность вместе с поднимающимся канатом.
+        RopeCollisionManager.carryWithRopes(entity);
+
+        // Исправляем проникновение каната в хитбокс сущности.
+        RopeCollisionManager.resolveRopePenetration(entity);
+
         ShipCollisionSupport.updateGroundSupport(entity, movement);
     }
 
@@ -39,9 +46,12 @@ public final class ShipCollision {
         ShipCollisionTransport.carryPlayerOnTick(entity);
     }
 
-    /** Вызывается после Entity.move(). */
     public static void afterMove(Entity entity, Vec3 movement) {
         ShipCollisionStepHandler.afterMove(entity, movement);
+
+        if (!(entity instanceof ShipEntity) && !entity.isRemoved()) {
+            RopeCollisionManager.updateSupportSample(entity);
+        }
     }
 
     public static double getShipAnimationDistance(Entity entity) {

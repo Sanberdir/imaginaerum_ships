@@ -25,8 +25,8 @@ public final class RopeConnectionsSavedData extends SavedData {
 
     private static final String DATA_NAME =
             "imaginaerum_ship_rope_connections";
-    public static final double MAX_TAUT_LENGTH = 6.0;
-    public static final double MAX_SLACK_LENGTH = 8.0;
+    public static final double MAX_TAUT_LENGTH = 13.0;
+    public static final double MAX_SLACK_LENGTH = 15.0;
     private static final SavedData.Factory<RopeConnectionsSavedData> FACTORY =
             new SavedData.Factory<>(
                     RopeConnectionsSavedData::new,
@@ -413,17 +413,15 @@ public final class RopeConnectionsSavedData extends SavedData {
         setRopeFlag(level, second, true);
 
         setDirty();
-
+        RopeCollisionManager.invalidate(level);
         // Сразу отправляем новое соединение всем игрокам.
         sync(level);
 
         return true;
     }
-    /**
-     * Устаревший путь изменения натяжения.
-     *
-     * Все соединения теперь изменяются только через RopeTensionHandler.
-     */
+    public List<RopeSyncPayload.Link> getLinksSnapshot() {
+        return List.copyOf(links.values());
+    }
     @Deprecated
     public boolean setSlack(
             ServerLevel level,
@@ -568,6 +566,7 @@ public final class RopeConnectionsSavedData extends SavedData {
         );
 
         setDirty();
+        RopeCollisionManager.invalidate(level);
         sync(level);
 
         return true;
@@ -681,7 +680,7 @@ public final class RopeConnectionsSavedData extends SavedData {
         }
 
         setDirty();
-
+        RopeCollisionManager.invalidate(level);
         // Немедленно удаляем верёвку на клиентах.
         sync(level);
     }

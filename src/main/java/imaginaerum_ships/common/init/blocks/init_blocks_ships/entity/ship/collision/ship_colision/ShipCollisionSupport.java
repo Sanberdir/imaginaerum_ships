@@ -2,6 +2,7 @@ package imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.colli
 
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.ShipEntity;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.ShipRegistry;
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.rope.RopeCollisionManager;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.AABB;
@@ -23,7 +24,15 @@ public final class ShipCollisionSupport {
 
         // Не устанавливаем onGround во время прыжка.
         if (movement.y > EPS) return;
-
+        if (RopeCollisionManager.hasSupport(
+                entity.level(),
+                entity.getBoundingBox(),
+                STEP_SUPPORT_ABOVE
+        )) {
+            entity.setOnGround(true);
+            entity.resetFallDistance();
+            return;
+        }
         ShipEntity ship = findSupportShip(entity);
         if (ship == null) return;
 

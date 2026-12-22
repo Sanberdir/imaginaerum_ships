@@ -1,0 +1,867 @@
+
+package imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.rope;
+
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.custom.KxentBlock;
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.ShipBlockGetter;
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.ShipEntity;
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.ShipRegistry;
+
+import net.minecraft.core.Direction;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+import java.util.WeakHashMap;
+
+public final class RopeCollisionManager {
+
+    private static final int CURVE_SEGMENTS = 96;
+
+    // Радиус физической оболочки каната.
+    private static final double ROPE_RADIUS = 0.075;
+
+    private static final double MAX_SAG = 1.25;
+    private static final double EPSILON = 1.0E-5;
+    private static final double SUPPORT_BELOW = 0.08;
+
+    private static final Map<Level, LinkCache> SERVER_LINK_CACHE =
+            Collections.synchronizedMap(new WeakHashMap<>());
+
+    private RopeCollisionManager() {}
+    private static final double SUPPORT_SAMPLE_TOLERANCE = 0.18;
+    private static final double MAX_CARRY_DISTANCE = MAX_SAG + 0.25;
+
+    private static final Map<Entity, SupportSample> SUPPORT_SAMPLES =
+            Collections.synchronizedMap(new WeakHashMap<>());
+
+    private static final Map<Entity, Long> LAST_CARRY_TICK =
+            Collections.synchronizedMap(new WeakHashMap<>());
+
+    private record SupportSample(
+            double x,
+            double z,
+            double surfaceY,
+            long gameTime
+    ) {}
+    // =========================================================
+    // PUBLIC API
+    // =========================================================
+
+    /**
+     * Поднимает сущность вместе с канатом,
+     * если поверхность каната поднялась с прошлого тика.
+     */
+    public static void carryWithRopes(Entity entity) {
+
+        if (entity.isRemoved()
+                || entity.noPhysics
+                || entity.isSpectator()
+                || entity.isPassenger()) {
+            return;
+        }
+
+        Level level = entity.level();
+        long gameTime = level.getGameTime();
+
+        // Не переносим одну сущность несколько раз за тик.
+        synchronized (LAST_CARRY_TICK) {
+            Long previousTick = LAST_CARRY_TICK.get(entity);
+
+            if (previousTick != null && previousTick == gameTime) {
+                return;
+            }
+
+            LAST_CARRY_TICK.put(entity, gameTime);
+        }
+
+        SupportSample previous;
+
+        synchronized (SUPPORT_SAMPLES) {
+            previous = SUPPORT_SAMPLES.get(entity);
+        }
+
+        if (previous == null || previous.gameTime() >= gameTime) {
+            return;
+        }
+
+        // Не используем устаревшие данные после долгого отсутствия движения.
+        if (previous.gameTime() < gameTime - 1) {
+            SUPPORT_SAMPLES.remove(entity);
+            return;
+        }
+
+        AABB entityBox = entity.getBoundingBox();
+
+        // Игрок должен всё ещё находиться примерно на прежней поверхности.
+        if (Math.abs(entityBox.minY - previous.surfaceY())
+                > SUPPORT_SAMPLE_TOLERANCE) {
+            SUPPORT_SAMPLES.remove(entity);
+            return;
+        }
+
+        double centerX = (entityBox.minX + entityBox.maxX) * 0.5;
+        double centerZ = (entityBox.minZ + entityBox.maxZ) * 0.5;
+
+        if (Math.abs(centerX - previous.x()) > 0.75
+                || Math.abs(centerZ - previous.z()) > 0.75) {
+            SUPPORT_SAMPLES.remove(entity);
+            return;
+        }
+
+        // Ищем новую высоту каната в той же точке,
+        // в которой сущность стояла в прошлом тике.
+        double currentSurface = findRopeSurfaceNear(
+                level,
+                previous.x(),
+                previous.z(),
+                previous.surfaceY(),
+                entity.getBbWidth()
+        );
+
+        if (!Double.isFinite(currentSurface)) {
+            return;
+        }
+
+        double lift = currentSurface - previous.surfaceY();
+
+        // Переносим только вверх.
+        if (lift <= EPSILON || lift > MAX_CARRY_DISTANCE) {
+            return;
+        }
+
+        double safeLift = resolveSafeLift(entity, lift);
+
+        if (safeLift <= EPSILON) {
+            return;
+        }
+
+        entity.setPos(
+                entity.getX(),
+                entity.getY() + safeLift,
+                entity.getZ()
+        );
+
+        entity.setOnGround(true);
+        entity.resetFallDistance();
+
+        synchronized (SUPPORT_SAMPLES) {
+            SUPPORT_SAMPLES.put(
+                    entity,
+                    new SupportSample(
+                            previous.x(),
+                            previous.z(),
+                            previous.surfaceY() + safeLift,
+                            gameTime
+                    )
+            );
+        }
+    }
+
+    /**
+     * Запоминает поверхность каната после перемещения сущности.
+     */
+    public static void updateSupportSample(Entity entity) {
+
+        if (entity.isRemoved()
+                || entity.noPhysics
+                || entity.isSpectator()
+                || entity.isPassenger()) {
+            SUPPORT_SAMPLES.remove(entity);
+            return;
+        }
+
+        AABB box = entity.getBoundingBox();
+
+        double surfaceY = findRopeSurfaceAtFeet(
+                entity.level(),
+                box
+        );
+
+        if (!Double.isFinite(surfaceY)) {
+            SUPPORT_SAMPLES.remove(entity);
+            return;
+        }
+
+        SUPPORT_SAMPLES.put(
+                entity,
+                new SupportSample(
+                        (box.minX + box.maxX) * 0.5,
+                        (box.minZ + box.maxZ) * 0.5,
+                        surfaceY,
+                        entity.level().getGameTime()
+                )
+        );
+    }
+
+    /**
+     * Находит поверхность каната непосредственно под ногами.
+     */
+    private static double findRopeSurfaceAtFeet(
+            Level level,
+            AABB entityBox
+    ) {
+        AABB search = new AABB(
+                entityBox.minX,
+                entityBox.minY - SUPPORT_SAMPLE_TOLERANCE,
+                entityBox.minZ,
+                entityBox.maxX,
+                entityBox.minY + SUPPORT_SAMPLE_TOLERANCE,
+                entityBox.maxZ
+        ).inflate(0.05, 0.0, 0.05);
+
+        double bestY = Double.NEGATIVE_INFINITY;
+
+        for (AABB ropeBox : getCollisionBoxes(level, search)) {
+
+            boolean overlapX =
+                    entityBox.maxX > ropeBox.minX + EPSILON
+                            && entityBox.minX < ropeBox.maxX - EPSILON;
+
+            boolean overlapZ =
+                    entityBox.maxZ > ropeBox.minZ + EPSILON
+                            && entityBox.minZ < ropeBox.maxZ - EPSILON;
+
+            if (!overlapX || !overlapZ) {
+                continue;
+            }
+
+            double difference = entityBox.minY - ropeBox.maxY;
+
+            if (difference < -SUPPORT_SAMPLE_TOLERANCE
+                    || difference > SUPPORT_SAMPLE_TOLERANCE) {
+                continue;
+            }
+
+            bestY = Math.max(bestY, ropeBox.maxY);
+        }
+
+        return bestY;
+    }
+
+    /**
+     * Ищет новую высоту поверхности в сохранённой точке каната.
+     */
+    private static double findRopeSurfaceNear(
+            Level level,
+            double x,
+            double z,
+            double previousY,
+            float entityWidth
+    ) {
+        double halfWidth = Math.max(0.30, entityWidth * 0.5);
+
+        AABB search = new AABB(
+                x - halfWidth,
+                previousY - SUPPORT_SAMPLE_TOLERANCE,
+                z - halfWidth,
+                x + halfWidth,
+                previousY + MAX_CARRY_DISTANCE,
+                z + halfWidth
+        );
+
+        double bestY = Double.NEGATIVE_INFINITY;
+
+        for (AABB ropeBox : getCollisionBoxes(level, search)) {
+
+            boolean overlapsX =
+                    ropeBox.maxX > x - halfWidth
+                            && ropeBox.minX < x + halfWidth;
+
+            boolean overlapsZ =
+                    ropeBox.maxZ > z - halfWidth
+                            && ropeBox.minZ < z + halfWidth;
+
+            if (!overlapsX || !overlapsZ) {
+                continue;
+            }
+
+            double top = ropeBox.maxY;
+
+            if (top < previousY - SUPPORT_SAMPLE_TOLERANCE
+                    || top > previousY + MAX_CARRY_DISTANCE) {
+                continue;
+            }
+
+            bestY = Math.max(bestY, top);
+        }
+
+        return bestY;
+    }
+
+    /**
+     * Не позволяет подъёму протолкнуть сущность сквозь потолок.
+     */
+    private static double resolveSafeLift(
+            Entity entity,
+            double requestedLift
+    ) {
+        AABB originalBox = entity.getBoundingBox();
+
+        int steps = Math.max(
+                1,
+                (int) Math.ceil(requestedLift / 0.05)
+        );
+
+        double safeLift = 0.0;
+
+        for (int i = 1; i <= steps; i++) {
+
+            double candidate =
+                    requestedLift * i / steps;
+
+            AABB movedBox = originalBox.move(
+                    0.0,
+                    candidate,
+                    0.0
+            );
+
+            if (!entity.level().noCollision(entity, movedBox)) {
+                break;
+            }
+
+            safeLift = candidate;
+        }
+
+        return safeLift;
+    }
+
+    /**
+     * Если натягивающийся канат вошёл в хитбокс игрока снизу,
+     * поднимает игрока до верхней поверхности каната.
+     *
+     * Вызывается перед каждым Entity.move().
+     */
+    public static void resolveRopePenetration(Entity entity) {
+        if (entity.isRemoved()
+                || entity.noPhysics
+                || entity.isSpectator()
+                || entity.isPassenger()) {
+            return;
+        }
+
+        AABB playerBox = entity.getBoundingBox();
+
+        AABB search = playerBox.inflate(
+                ROPE_RADIUS + 0.1,
+                MAX_SAG + 0.3,
+                ROPE_RADIUS + 0.1
+        );
+
+        List<AABB> ropeBoxes = getCollisionBoxes(
+                entity.level(),
+                search
+        );
+
+        if (ropeBoxes.isEmpty()) {
+            return;
+        }
+
+        double targetY = playerBox.minY;
+
+        for (AABB ropeBox : ropeBoxes) {
+
+            // Проверяем горизонтальное пересечение.
+            if (ropeBox.maxX <= playerBox.minX + EPSILON
+                    || ropeBox.minX >= playerBox.maxX - EPSILON
+                    || ropeBox.maxZ <= playerBox.minZ + EPSILON
+                    || ropeBox.minZ >= playerBox.maxZ - EPSILON) {
+                continue;
+            }
+
+            // Канат не должен находиться над головой.
+            if (ropeBox.minY >= playerBox.maxY - EPSILON) {
+                continue;
+            }
+
+            // Канат уже не касается нижней части игрока.
+            if (ropeBox.maxY <= playerBox.minY + EPSILON) {
+                continue;
+            }
+
+            double ropeCenterY =
+                    (ropeBox.minY + ropeBox.maxY) * 0.5;
+
+            // Учитываем только канаты, находящиеся ниже
+            // центральной части хитбокса игрока.
+            if (ropeCenterY >
+                    playerBox.minY + entity.getBbHeight() * 0.55) {
+                continue;
+            }
+
+            targetY = Math.max(targetY, ropeBox.maxY);
+        }
+
+        double requestedLift =
+                targetY - playerBox.minY + EPSILON;
+
+        if (requestedLift <= EPSILON) {
+            return;
+        }
+
+        requestedLift = Math.min(
+                requestedLift,
+                MAX_CARRY_DISTANCE
+        );
+
+        // Проверяем свободное пространство над игроком.
+        // Если есть потолок, поднимаем только до него.
+        double safeLift = 0.0;
+
+        int steps = Math.max(
+                1,
+                (int) Math.ceil(requestedLift / 0.025)
+        );
+
+        for (int i = 1; i <= steps; i++) {
+
+            double candidate =
+                    requestedLift * i / steps;
+
+            AABB candidateBox = playerBox.move(
+                    0.0,
+                    candidate,
+                    0.0
+            );
+
+            if (!entity.level().noCollision(entity, candidateBox)) {
+                break;
+            }
+
+            safeLift = candidate;
+        }
+
+        if (safeLift <= EPSILON) {
+            return;
+        }
+
+        entity.setPos(
+                entity.getX(),
+                entity.getY() + safeLift,
+                entity.getZ()
+        );
+
+        entity.setOnGround(true);
+        entity.resetFallDistance();
+    }
+
+    public static List<AABB> getCollisionBoxes(
+            Level level,
+            AABB query
+    ) {
+        List<RopeSyncPayload.Link> links = getLinks(level);
+
+        if (links.isEmpty()) {
+            return List.of();
+        }
+
+        AABB search = query.inflate(0.02);
+
+        List<AABB> result = new ArrayList<>();
+
+        for (RopeSyncPayload.Link link : links) {
+            appendLinkBoxes(level, link, search, result);
+        }
+
+        return result;
+    }
+
+    /**
+     * Проверяет, находится ли нижняя сторона сущности
+     * на коллизионной поверхности каната.
+     */
+    public static boolean hasSupport(
+            Level level,
+            AABB entityBox,
+            double tolerance
+    ) {
+        AABB search = new AABB(
+                entityBox.minX,
+                entityBox.minY - tolerance - SUPPORT_BELOW,
+                entityBox.minZ,
+                entityBox.maxX,
+                entityBox.maxY + 0.02,
+                entityBox.maxZ
+        );
+
+        List<AABB> boxes = getCollisionBoxes(level, search);
+
+        for (AABB ropeBox : boxes) {
+
+            boolean overlapX =
+                    entityBox.maxX > ropeBox.minX + EPSILON
+                            && entityBox.minX < ropeBox.maxX - EPSILON;
+
+            boolean overlapZ =
+                    entityBox.maxZ > ropeBox.minZ + EPSILON
+                            && entityBox.minZ < ropeBox.maxZ - EPSILON;
+
+            if (!overlapX || !overlapZ) {
+                continue;
+            }
+
+            double difference =
+                    entityBox.minY - ropeBox.maxY;
+
+            if (difference >= -SUPPORT_BELOW
+                    && difference <= tolerance) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Вызывается при изменении серверного списка соединений.
+     */
+    public static void invalidate(Level level) {
+        synchronized (SERVER_LINK_CACHE) {
+            SERVER_LINK_CACHE.remove(level);
+        }
+    }
+
+    // =========================================================
+    // LINK SNAPSHOT
+    // =========================================================
+
+    private static List<RopeSyncPayload.Link> getLinks(Level level) {
+
+        // Клиентский список уже синхронизирован через payload.
+        // Slack при этом читаем отдельно, чтобы учитывать анимацию.
+        if (level.isClientSide) {
+            return ClientRopeConnections.getLinks();
+        }
+
+        if (!(level instanceof ServerLevel serverLevel)) {
+            return List.of();
+        }
+
+        long gameTime = level.getGameTime();
+
+        synchronized (SERVER_LINK_CACHE) {
+            LinkCache cached = SERVER_LINK_CACHE.get(level);
+
+            if (cached != null && cached.gameTime == gameTime) {
+                return cached.links;
+            }
+        }
+
+        List<RopeSyncPayload.Link> snapshot =
+                RopeConnectionsSavedData.get(serverLevel)
+                        .getLinksSnapshot();
+
+        synchronized (SERVER_LINK_CACHE) {
+            SERVER_LINK_CACHE.put(
+                    level,
+                    new LinkCache(gameTime, snapshot)
+            );
+        }
+
+        return snapshot;
+    }
+
+    private record LinkCache(
+            long gameTime,
+            List<RopeSyncPayload.Link> links
+    ) {}
+
+    // =========================================================
+    // BUILD COLLISION
+    // =========================================================
+
+    private static void appendLinkBoxes(
+            Level level,
+            RopeSyncPayload.Link link,
+            AABB search,
+            List<AABB> result
+    ) {
+        ResolvedEndpoint first =
+                resolveEndpoint(level, link.first());
+
+        ResolvedEndpoint second =
+                resolveEndpoint(level, link.second());
+
+        if (first == null || second == null) {
+            return;
+        }
+
+        ShipEntity sameShip =
+                first.ship != null && first.ship == second.ship
+                        ? first.ship
+                        : null;
+
+        Vec3 worldStart = first.toWorld();
+        Vec3 worldEnd = second.toWorld();
+
+        if (worldStart.distanceToSqr(worldEnd) < 0.0025) {
+            return;
+        }
+
+        Vec3 curveStart =
+                sameShip != null ? first.position : worldStart;
+
+        Vec3 curveEnd =
+                sameShip != null ? second.position : worldEnd;
+
+        double distance = curveStart.distanceTo(curveEnd);
+
+        double maxSag = Math.min(
+                MAX_SAG,
+                distance * 0.16
+        );
+
+        AABB roughBounds = createBounds(
+                worldStart,
+                worldEnd
+        ).inflate(maxSag + ROPE_RADIUS + 0.05);
+
+        if (!roughBounds.intersects(search)) {
+            return;
+        }
+
+        float slack = level.isClientSide
+                ? ClientRopeConnections.getRenderSlack(link)
+                : link.slack();
+
+        Vec3 sagDirection = getSagDirection(
+                curveStart,
+                curveEnd,
+                first.state,
+                second.state
+        );
+
+        BlockGetter collisionBlocks =
+                sameShip != null
+                        ? new ShipBlockGetter(sameShip)
+                        : level;
+
+        RopeCurve curve = new RopeCurve(
+                curveStart,
+                curveEnd,
+                maxSag * slack,
+                sagDirection,
+                collisionBlocks,
+                null,
+                0.0F
+        );
+
+        Vec3 previous = curve.pointAtParameter(0.0);
+
+        if (sameShip != null) {
+            previous = sameShip.localToWorldPhysics(previous);
+        }
+
+        for (int i = 1; i <= CURVE_SEGMENTS; i++) {
+
+            double t = (double) i / CURVE_SEGMENTS;
+
+            Vec3 current = curve.pointAtParameter(t);
+
+            if (sameShip != null) {
+                current = sameShip.localToWorldPhysics(current);
+            }
+
+            AABB segmentBox = createBounds(
+                    previous,
+                    current
+            ).inflate(ROPE_RADIUS);
+
+            if (segmentBox.intersects(search)) {
+                result.add(segmentBox);
+            }
+
+            previous = current;
+        }
+    }
+
+    // =========================================================
+    // ENDPOINTS
+    // =========================================================
+
+    private static ResolvedEndpoint resolveEndpoint(
+            Level level,
+            RopeSyncPayload.Endpoint endpoint
+    ) {
+        if (endpoint.shipUuid() != null) {
+
+            ShipEntity ship = ShipRegistry.findByUUID(
+                    level,
+                    endpoint.shipUuid()
+            );
+
+            if (ship == null || ship.isRemoved()) {
+                return null;
+            }
+
+            BlockState state =
+                    ship.getShipBlockState(endpoint.localPos());
+
+            if (!(state.getBlock() instanceof KxentBlock)) {
+                return null;
+            }
+
+            Vec3 localPosition = Vec3.atCenterOf(
+                    endpoint.localPos()
+            ).add(getAttachmentOffset(state));
+
+            return new ResolvedEndpoint(
+                    ship,
+                    localPosition,
+                    state
+            );
+        }
+
+        BlockState state =
+                level.getBlockState(endpoint.storagePos());
+
+        if (!(state.getBlock() instanceof KxentBlock)) {
+            return null;
+        }
+
+        Vec3 worldPosition = Vec3.atCenterOf(
+                endpoint.storagePos()
+        ).add(getAttachmentOffset(state));
+
+        return new ResolvedEndpoint(
+                null,
+                worldPosition,
+                state
+        );
+    }
+
+    private record ResolvedEndpoint(
+            ShipEntity ship,
+            Vec3 position,
+            BlockState state
+    ) {
+        Vec3 toWorld() {
+            return ship == null
+                    ? position
+                    : ship.localToWorldPhysics(position);
+        }
+    }
+
+    private static Vec3 getAttachmentOffset(BlockState state) {
+
+        Direction facing =
+                state.getValue(KxentBlock.FACING);
+
+        return new Vec3(
+                facing.getStepX(),
+                facing.getStepY(),
+                facing.getStepZ()
+        ).scale(0.10);
+    }
+
+    // =========================================================
+    // SAG DIRECTION
+    // =========================================================
+
+    private static Vec3 getSagDirection(
+            Vec3 start,
+            Vec3 end,
+            BlockState firstState,
+            BlockState secondState
+    ) {
+        Vec3 line = end.subtract(start);
+
+        if (line.lengthSqr() < 0.000001) {
+            return new Vec3(0.0, -1.0, 0.0);
+        }
+
+        Vec3 axis = line.normalize();
+
+        Vec3 gravity = new Vec3(0.0, -1.0, 0.0);
+
+        Vec3 gravityPerpendicular = gravity.subtract(
+                axis.scale(gravity.dot(axis))
+        );
+
+        if (gravityPerpendicular.lengthSqr() > 0.0001) {
+            return gravityPerpendicular.normalize();
+        }
+
+        Vec3 first = getWallNormal(firstState);
+        Vec3 second = getWallNormal(secondState);
+
+        Vec3 fallback = null;
+
+        if (first != null && second != null) {
+            fallback = first.add(second);
+
+            if (fallback.lengthSqr() < 0.000001) {
+                fallback = first;
+            }
+        } else if (first != null) {
+            fallback = first;
+        } else if (second != null) {
+            fallback = second;
+        }
+
+        if (fallback != null) {
+            fallback = fallback.subtract(
+                    axis.scale(fallback.dot(axis))
+            );
+
+            if (fallback.lengthSqr() > 0.000001) {
+                return fallback.normalize();
+            }
+        }
+
+        Vec3 reference = Math.abs(axis.x) < 0.9
+                ? new Vec3(1.0, 0.0, 0.0)
+                : new Vec3(0.0, 0.0, 1.0);
+
+        Vec3 side = reference.subtract(
+                axis.scale(reference.dot(axis))
+        );
+
+        return side.normalize();
+    }
+
+    private static Vec3 getWallNormal(BlockState state) {
+
+        if (state == null
+                || !(state.getBlock() instanceof KxentBlock)) {
+            return null;
+        }
+
+        Direction facing =
+                state.getValue(KxentBlock.FACING);
+
+        if (facing.getAxis() == Direction.Axis.Y) {
+            return null;
+        }
+
+        return new Vec3(
+                facing.getStepX(),
+                facing.getStepY(),
+                facing.getStepZ()
+        ).normalize();
+    }
+
+    // =========================================================
+    // AABB
+    // =========================================================
+
+    private static AABB createBounds(Vec3 a, Vec3 b) {
+
+        return new AABB(
+                Math.min(a.x, b.x),
+                Math.min(a.y, b.y),
+                Math.min(a.z, b.z),
+                Math.max(a.x, b.x),
+                Math.max(a.y, b.y),
+                Math.max(a.z, b.z)
+        );
+    }
+}

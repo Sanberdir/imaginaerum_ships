@@ -20,7 +20,7 @@ import net.neoforged.neoforge.network.PacketDistributor;
 )
 public final class RopeTensionClientHandler {
 
-    private static final int PACKET_INTERVAL = 8;
+    private static final int PACKET_INTERVAL = 3;
 
     private static BlockPos lastPos;
     private static boolean lastSlack;

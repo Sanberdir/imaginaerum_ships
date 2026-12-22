@@ -2,6 +2,7 @@ package imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.colli
 
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.ShipEntity;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.ShipRegistry;
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.rope.RopeCollisionManager;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -25,13 +26,32 @@ public final class ShipCollisionMovement {
         AABB originalBox = entity.getBoundingBox();
         AABB swept = originalBox.expandTowards(movement).inflate(0.05);
 
+// -----------------------------------------------------
+// ROPE COLLISION
+// -----------------------------------------------------
+
+        List<AABB> ropeObstacles =
+                RopeCollisionManager.getCollisionBoxes(
+                        entity.level(),
+                        swept.inflate(0.15)
+                );
+
+        Vec3 result = movement;
+
+        if (!ropeObstacles.isEmpty()) {
+            result = clipMotionWithStep(
+                    entity,
+                    originalBox,
+                    result,
+                    ropeObstacles
+            );
+        }
+
         List<ShipEntity> ships = ShipRegistry.intersecting(
                 entity.level(),
                 swept.inflate(0.5)
         );
-        if (ships.isEmpty()) return movement;
-
-        Vec3 result = movement;
+        if (ships.isEmpty()) return result;
 
         for (ShipEntity ship : ships) {
             if (ship.isRemoved()) continue;
@@ -45,6 +65,115 @@ public final class ShipCollisionMovement {
         }
 
         return result;
+    }
+
+    private static Vec3 clipMotionWithStep(
+            Entity entity,
+            AABB originalBox,
+            Vec3 motion,
+            List<AABB> obstacles
+    ) {
+        Vec3 clipped = clipMotion(
+                originalBox,
+                motion,
+                obstacles
+        );
+
+        boolean collidedX =
+                Math.abs(clipped.x - motion.x) > EPS;
+
+        boolean collidedZ =
+                Math.abs(clipped.z - motion.z) > EPS;
+
+        boolean horizontalCollision = collidedX || collidedZ;
+
+        boolean hitGround =
+                motion.y < -EPS
+                        && Math.abs(clipped.y - motion.y) > EPS;
+
+        double maxUpStep = Math.max(0.0F, entity.maxUpStep());
+
+        boolean canStep =
+                maxUpStep > EPS
+                        && (entity.onGround() || hitGround)
+                        && horizontalCollision;
+
+        if (!canStep) {
+            return clipped;
+        }
+
+        double baseYOffset = hitGround ? clipped.y : 0.0;
+
+        AABB stepBase = originalBox.move(
+                0.0,
+                baseYOffset,
+                0.0
+        );
+
+        double flatDistanceSqr =
+                clipped.x * clipped.x
+                        + clipped.z * clipped.z;
+
+        TreeSet<Double> stepHeights = new TreeSet<>();
+
+        double minimumStepHeight =
+                Math.max(0.0, clipped.y);
+
+        for (AABB obstacle : obstacles) {
+
+            double height = obstacle.maxY - stepBase.minY;
+
+            if (height <= minimumStepHeight + EPS) continue;
+            if (height > maxUpStep + CONTACT) continue;
+
+            stepHeights.add(
+                    Math.min(height, maxUpStep)
+            );
+        }
+
+        for (double stepHeight : stepHeights) {
+
+            Vec3 attempt = clipMotion(
+                    stepBase,
+                    new Vec3(
+                            motion.x,
+                            stepHeight,
+                            motion.z
+                    ),
+                    obstacles
+            );
+
+            double attemptDistanceSqr =
+                    attempt.x * attempt.x
+                            + attempt.z * attempt.z;
+
+            if (attemptDistanceSqr <= flatDistanceSqr + EPS) {
+                continue;
+            }
+
+            AABB steppedBox = stepBase.move(attempt);
+
+            double remainingY =
+                    motion.y - (baseYOffset + attempt.y);
+
+            double resolvedDown = remainingY;
+
+            for (AABB obstacle : obstacles) {
+                resolvedDown = clipY(
+                        steppedBox,
+                        obstacle,
+                        resolvedDown
+                );
+            }
+
+            return new Vec3(
+                    attempt.x,
+                    baseYOffset + attempt.y + resolvedDown,
+                    attempt.z
+            );
+        }
+
+        return clipped;
     }
 
     private static Vec3 clipAgainstShip(
