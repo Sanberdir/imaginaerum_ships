@@ -93,7 +93,7 @@ final class RopeMeshRenderer {
                 renderShip,
                 partialTick
         );
-
+        RopeFrameCache frameCache = new RopeFrameCache(curve);
         double maximumCurveLength = RopeCurve.estimateFreeLength(
                 start,
                 end,
@@ -126,8 +126,8 @@ final class RopeMeshRenderer {
                     startDistance
             );
 
-            Quaternionf rotation = rotationFromDirection(
-                    tangent
+            Quaternionf rotation = frameCache.rotationAtDistance(
+                    startDistance
             );
 
             renderJoint(
@@ -177,6 +177,7 @@ final class RopeMeshRenderer {
                     poseStack,
                     camera,
                     curve,
+                    frameCache,
                     startDistance,
                     clipMaxX
             );
@@ -196,9 +197,10 @@ final class RopeMeshRenderer {
             PoseStack poseStack,
             Vec3 camera,
             RopeCurve curve,
+            RopeFrameCache frameCache,
             double startDistance,
             float clipMaxX
-    ) {
+    ){
         poseStack.pushPose();
 
         poseStack.translate(
@@ -218,6 +220,7 @@ final class RopeMeshRenderer {
                     consumer,
                     pose,
                     curve,
+                    frameCache,
                     startDistance,
                     clipMaxX
             );
@@ -238,9 +241,10 @@ final class RopeMeshRenderer {
             VertexConsumer consumer,
             PoseStack.Pose pose,
             RopeCurve curve,
+            RopeFrameCache frameCache,
             double startDistance,
             float clipMaxX
-    ) {
+    ){
         int[] data = quad.getVertices();
 
         if (RopeVertexFormat.VERTEX_STRIDE <= 0
@@ -314,24 +318,23 @@ final class RopeMeshRenderer {
 
                 emitBentVertex(
                         level, lightShip, consumer, pose,
-                        first, face, curve, startDistance
+                        first, face, curve, frameCache, startDistance
                 );
 
                 emitBentVertex(
                         level, lightShip, consumer, pose,
-                        second, face, curve, startDistance
+                        second, face, curve, frameCache, startDistance
                 );
 
                 emitBentVertex(
                         level, lightShip, consumer, pose,
-                        third, face, curve, startDistance
+                        third, face, curve, frameCache, startDistance
                 );
 
-                // Четвёртая вершина повторяет третью:
-                // это вырожденная половина QUAD.
+// Четвёртая вершина повторяет третью.
                 emitBentVertex(
                         level, lightShip, consumer, pose,
-                        third, face, curve, startDistance
+                        third, face, curve, frameCache, startDistance
                 );
             }
         }
@@ -350,8 +353,9 @@ final class RopeMeshRenderer {
             ModelVertex vertex,
             Direction face,
             RopeCurve curve,
+            RopeFrameCache frameCache,
             double startDistance
-    ) {
+    ){
         double distanceAlongRope =
                 startDistance
                         + vertex.x
@@ -360,11 +364,8 @@ final class RopeMeshRenderer {
         Vec3 center =
                 curve.pointAtDistance(distanceAlongRope);
 
-        Vec3 tangent =
-                curve.tangentAtDistance(distanceAlongRope);
-
         Quaternionf rotation =
-                rotationFromDirection(tangent);
+                frameCache.rotationAtDistance(distanceAlongRope);
 
         Vector3f offset = rotation.transform(
                 new Vector3f(
@@ -470,41 +471,257 @@ final class RopeMeshRenderer {
 
 
     // =========================================================
-    // ROTATION
-    // =========================================================
+// CONTINUOUS ROPE FRAME
+// =========================================================
 
-    private static Quaternionf rotationFromDirection(
-            Vec3 direction
-    ) {
-        Vector3f x = new Vector3f(
-                (float) direction.x,
-                (float) direction.y,
-                (float) direction.z
-        ).normalize();
+    private static final class RopeFrameCache {
 
-        Vector3f referenceUp =
-                new Vector3f(0, 1, 0);
+        private static final int FRAME_SAMPLES = 192;
 
-        Vector3f z =
-                new Vector3f(x).cross(referenceUp);
+        private final RopeCurve curve;
+        private final double totalLength;
 
-        if (z.lengthSquared() < 0.000001f) {
-            referenceUp.set(0, 0, 1);
-            z.set(x).cross(referenceUp);
+        private final List<RopeFrame> frames =
+                new ArrayList<>(FRAME_SAMPLES + 1);
+
+        private RopeFrameCache(RopeCurve curve) {
+
+            this.curve = curve;
+
+            this.totalLength = Math.max(
+                    0.0,
+                    curve.distanceAtParameter(1.0)
+            );
+
+            Vector3f previousTangent = normalizeDirection(
+                    curve.tangentAtDistance(0.0)
+            );
+
+            Vector3f previousNormal =
+                    createInitialNormal(previousTangent);
+
+            Vector3f previousBinormal =
+                    new Vector3f(previousTangent)
+                            .cross(previousNormal)
+                            .normalize();
+
+            frames.add(new RopeFrame(
+                    new Vector3f(previousTangent),
+                    new Vector3f(previousNormal),
+                    new Vector3f(previousBinormal)
+            ));
+
+            for (int i = 1; i <= FRAME_SAMPLES; i++) {
+
+                double distance = totalLength
+                        * i / FRAME_SAMPLES;
+
+                Vector3f tangent = normalizeDirection(
+                        curve.tangentAtDistance(distance)
+                );
+
+                Vector3f normal = transportNormal(
+                        previousTangent,
+                        tangent,
+                        previousNormal
+                );
+
+                Vector3f binormal = new Vector3f(tangent)
+                        .cross(normal);
+
+                if (binormal.lengthSquared() < 0.000001f) {
+                    normal = createInitialNormal(tangent);
+
+                    binormal.set(tangent)
+                            .cross(normal);
+                }
+
+                binormal.normalize();
+
+                frames.add(new RopeFrame(
+                        new Vector3f(tangent),
+                        new Vector3f(normal),
+                        new Vector3f(binormal)
+                ));
+
+                previousTangent = tangent;
+                previousNormal = normal;
+            }
         }
 
-        z.normalize();
 
-        Vector3f y = new Vector3f(z)
-                .cross(x)
-                .normalize();
+        private Quaternionf rotationAtDistance(double distance) {
 
-        Matrix3f basis = new Matrix3f()
-                .setColumn(0, x)
-                .setColumn(1, y)
-                .setColumn(2, z);
+            double clampedDistance = Math.max(
+                    0.0,
+                    Math.min(totalLength, distance)
+            );
 
-        return new Quaternionf().setFromNormalized(basis);
+            double progress = totalLength > 0.000001
+                    ? clampedDistance / totalLength
+                    : 0.0;
+
+            double samplePosition = progress * FRAME_SAMPLES;
+
+            int index = Math.min(
+                    FRAME_SAMPLES - 1,
+                    (int) Math.floor(samplePosition)
+            );
+
+            float alpha = (float) (
+                    samplePosition - index
+            );
+
+            RopeFrame first = frames.get(index);
+            RopeFrame second = frames.get(index + 1);
+
+            Vector3f tangent = normalizeDirection(
+                    curve.tangentAtDistance(clampedDistance)
+            );
+
+            Vector3f normal = new Vector3f(first.normal)
+                    .lerp(second.normal, alpha);
+
+            // Сохраняем нормаль перпендикулярной касательной.
+            normal.sub(
+                    new Vector3f(tangent)
+                            .mul(normal.dot(tangent))
+            );
+
+            if (normal.lengthSquared() < 0.000001f) {
+
+                normal = transportNormal(
+                        first.tangent,
+                        tangent,
+                        first.normal
+                );
+
+            } else {
+
+                normal.normalize();
+            }
+
+            Vector3f binormal = new Vector3f(tangent)
+                    .cross(normal)
+                    .normalize();
+
+            Matrix3f basis = new Matrix3f()
+                    .setColumn(0, tangent)
+                    .setColumn(1, normal)
+                    .setColumn(2, binormal);
+
+            return new Quaternionf()
+                    .setFromNormalized(basis);
+        }
+
+
+        private static Vector3f normalizeDirection(Vec3 direction) {
+
+            if (direction == null || direction.lengthSqr() < 0.000001) {
+                return new Vector3f(1, 0, 0);
+            }
+
+            return new Vector3f(
+                    (float) direction.x,
+                    (float) direction.y,
+                    (float) direction.z
+            ).normalize();
+        }
+
+
+        private static Vector3f createInitialNormal(
+                Vector3f tangent
+        ) {
+
+            Vector3f reference = Math.abs(tangent.y) < 0.90f
+                    ? new Vector3f(0, 1, 0)
+                    : new Vector3f(0, 0, 1);
+
+            Vector3f normal = new Vector3f(reference)
+                    .sub(
+                            new Vector3f(tangent)
+                                    .mul(reference.dot(tangent))
+                    );
+
+            if (normal.lengthSquared() < 0.000001f) {
+
+                reference.set(1, 0, 0);
+
+                normal.set(reference)
+                        .sub(
+                                new Vector3f(tangent)
+                                        .mul(reference.dot(tangent))
+                        );
+            }
+
+            return normal.normalize();
+        }
+
+
+        private static Vector3f transportNormal(
+                Vector3f previousTangent,
+                Vector3f currentTangent,
+                Vector3f previousNormal
+        ) {
+
+            Vector3f axis = new Vector3f(previousTangent)
+                    .cross(currentTangent);
+
+            float sin = axis.length();
+
+            float cos = Math.max(
+                    -1.0f,
+                    Math.min(
+                            1.0f,
+                            previousTangent.dot(currentTangent)
+                    )
+            );
+
+            Vector3f normal = new Vector3f(previousNormal);
+
+            if (sin > 0.000001f) {
+
+                axis.div(sin);
+
+                Vector3f rotated = new Vector3f(previousNormal)
+                        .mul(cos);
+
+                rotated.add(
+                        new Vector3f(axis)
+                                .cross(previousNormal)
+                                .mul(sin)
+                );
+
+                rotated.add(
+                        new Vector3f(axis)
+                                .mul(
+                                        axis.dot(previousNormal)
+                                                * (1.0f - cos)
+                                )
+                );
+
+                normal = rotated;
+            }
+
+            // Убираем возможную составляющую вдоль касательной.
+            normal.sub(
+                    new Vector3f(currentTangent)
+                            .mul(normal.dot(currentTangent))
+            );
+
+            if (normal.lengthSquared() < 0.000001f) {
+                return createInitialNormal(currentTangent);
+            }
+
+            return normal.normalize();
+        }
+
+
+        private record RopeFrame(
+                Vector3f tangent,
+                Vector3f normal,
+                Vector3f binormal
+        ) {}
     }
 
 

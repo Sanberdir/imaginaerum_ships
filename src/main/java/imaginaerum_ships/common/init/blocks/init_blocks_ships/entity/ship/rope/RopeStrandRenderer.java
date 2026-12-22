@@ -202,10 +202,7 @@ public final class RopeStrandRenderer {
                     link.second()
             );
 
-            Vec3 sagDirection = getSagDirection(
-                    firstState,
-                    secondState
-            );
+            Vec3 sagDirection;
             if (ropeShip != null && ropeShip.getPlot() != null) {
 
                 firstState = ropeShip.getShipBlockState(
@@ -215,8 +212,6 @@ public final class RopeStrandRenderer {
                 secondState = ropeShip.getShipBlockState(
                         link.second().localPos()
                 );
-
-                sagDirection = getSagDirection(firstState, secondState);
 
                 if (firstState.getBlock() instanceof KxentBlock
                         && secondState.getBlock() instanceof KxentBlock) {
@@ -237,7 +232,12 @@ public final class RopeStrandRenderer {
 
                 collisionBlocks = level;
             }
-
+            sagDirection = getSagDirection(
+                    curveStart,
+                    curveEnd,
+                    firstState,
+                    secondState
+            );
             ShipEntity lightShip =
                     resolveLightShip(level, link);
 
@@ -448,37 +448,73 @@ public final class RopeStrandRenderer {
 
 
     private static Vec3 getSagDirection(
+            Vec3 start,
+            Vec3 end,
             BlockState firstState,
             BlockState secondState
     ) {
+        Vec3 line = end.subtract(start);
+
+        if (line.lengthSqr() < 0.000001) {
+            return new Vec3(0.0, -1.0, 0.0);
+        }
+
+        Vec3 axis = line.normalize();
+
+        // Основная сила — гравитация.
+        Vec3 gravity = new Vec3(0.0, -1.0, 0.0);
+
+        // Убираем составляющую гравитации вдоль самого каната.
+        // Для горизонтального каната направление останется строго вниз.
+        Vec3 gravityPerpendicular = gravity.subtract(
+                axis.scale(gravity.dot(axis))
+        );
+
+        if (gravityPerpendicular.lengthSqr() > 0.0001) {
+            return gravityPerpendicular.normalize();
+        }
+
+        // Почти вертикальный канат:
+        // выбираем боковое направление, чтобы провисание
+        // не шло вдоль самой нити.
         Vec3 first = getWallNormal(firstState);
         Vec3 second = getWallNormal(secondState);
 
-        // Оба кнехта находятся на стенах.
+        Vec3 fallback = null;
+
         if (first != null && second != null) {
+            fallback = first.add(second);
 
-            Vec3 combined = first.add(second);
-
-            if (combined.lengthSqr() > 0.000001) {
-                return combined.normalize();
+            if (fallback.lengthSqr() < 0.000001) {
+                fallback = first;
             }
-
-            // Если направления противоположны,
-            // используем направление первого кнехта.
-            return first;
+        } else if (first != null) {
+            fallback = first;
+        } else if (second != null) {
+            fallback = second;
         }
 
-        if (first != null) {
-            return first;
+        if (fallback != null) {
+            fallback = fallback.subtract(
+                    axis.scale(fallback.dot(axis))
+            );
+
+            if (fallback.lengthSqr() > 0.000001) {
+                return fallback.normalize();
+            }
         }
 
-        if (second != null) {
-            return second;
-        }
+        // Последний резервный вариант — стабильная
+        // горизонтальная ось, перпендикулярная канату.
+        Vec3 reference = Math.abs(axis.x) < 0.9
+                ? new Vec3(1.0, 0.0, 0.0)
+                : new Vec3(0.0, 0.0, 1.0);
 
-        // Кнехты на полу или потолке:
-        // верёвка провисает под действием гравитации.
-        return new Vec3(0.0, -1.0, 0.0);
+        Vec3 side = reference.subtract(
+                axis.scale(reference.dot(axis))
+        );
+
+        return side.normalize();
     }
 
 
