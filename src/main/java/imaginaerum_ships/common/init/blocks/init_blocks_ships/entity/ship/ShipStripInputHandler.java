@@ -1,5 +1,5 @@
 
-package imaginaerum_ships.client;
+package imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship;
 
 import imaginaerum_ships.ImaginaerumShips;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.ShipEntity;

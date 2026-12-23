@@ -2,6 +2,7 @@
 package imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.rope;
 
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.custom.KxentBlock;
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.custom.MastBlock;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.ShipBlockGetter;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.ShipEntity;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.ShipRegistry;
@@ -9,9 +10,11 @@ import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.ShipRe
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.RotatedPillarBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -165,10 +168,71 @@ public final class RopeCollisionManager {
             );
         }
     }
-
     /**
-     * Запоминает поверхность каната после перемещения сущности.
+     * Проверяет, находится ли LivingEntity рядом с вертикальным канатом.
      */
+    public static boolean isOnVerticalRope(LivingEntity entity) {
+
+        if (entity.isRemoved()
+                || entity.noPhysics
+                || entity.isSpectator()
+                || entity.isPassenger()) {
+            return false;
+        }
+
+        Level level = entity.level();
+
+        AABB contactBox = entity.getBoundingBox()
+                .inflate(0.20, 0.06, 0.20);
+
+        for (RopeSyncPayload.Link link : getLinks(level)) {
+
+            ResolvedEndpoint first =
+                    resolveEndpoint(level, link.first(), link.second());
+
+            ResolvedEndpoint second =
+                    resolveEndpoint(level, link.second(), link.first());
+
+            if (first == null || second == null) {
+                continue;
+            }
+
+            Vec3 start = first.toWorld();
+            Vec3 end = second.toWorld();
+
+            Vec3 direction = end.subtract(start);
+
+            double vertical = Math.abs(direction.y);
+
+            double horizontal = Math.sqrt(
+                    direction.x * direction.x
+                            + direction.z * direction.z
+            );
+
+            // Разрешаем лазать только по преимущественно вертикальным канатам.
+            if (vertical < 0.25
+                    || horizontal > vertical * 0.45) {
+                continue;
+            }
+
+            List<AABB> ropeBoxes = new ArrayList<>();
+
+            appendLinkBoxes(
+                    level,
+                    link,
+                    contactBox,
+                    ropeBoxes
+            );
+
+            for (AABB ropeBox : ropeBoxes) {
+                if (ropeBox.intersects(contactBox)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
     public static void updateSupportSample(Entity entity) {
 
         if (entity.isRemoved()
@@ -585,10 +649,10 @@ public final class RopeCollisionManager {
             List<AABB> result
     ) {
         ResolvedEndpoint first =
-                resolveEndpoint(level, link.first());
+                resolveEndpoint(level, link.first(), link.second());
 
         ResolvedEndpoint second =
-                resolveEndpoint(level, link.second());
+                resolveEndpoint(level, link.second(), link.first());
 
         if (first == null || second == null) {
             return;
@@ -683,14 +747,17 @@ public final class RopeCollisionManager {
         }
     }
 
-    // =========================================================
-    // ENDPOINTS
-    // =========================================================
-
     private static ResolvedEndpoint resolveEndpoint(
             Level level,
-            RopeSyncPayload.Endpoint endpoint
+            RopeSyncPayload.Endpoint endpoint,
+            RopeSyncPayload.Endpoint otherEndpoint
     ) {
+        Vec3 otherWorldPosition = resolveEndpointCenter(level, otherEndpoint);
+
+        if (otherWorldPosition == null) {
+            return null;
+        }
+
         if (endpoint.shipUuid() != null) {
 
             ShipEntity ship = ShipRegistry.findByUUID(
@@ -705,13 +772,21 @@ public final class RopeCollisionManager {
             BlockState state =
                     ship.getShipBlockState(endpoint.localPos());
 
-            if (!(state.getBlock() instanceof KxentBlock)) {
+            if (!isRopeAnchor(state)) {
                 return null;
             }
 
-            Vec3 localPosition = Vec3.atCenterOf(
-                    endpoint.localPos()
-            ).add(getAttachmentOffset(state));
+            Vec3 center = Vec3.atCenterOf(endpoint.localPos());
+
+            Vec3 otherLocalPosition =
+                    ship.worldToLocalPhysics(otherWorldPosition);
+
+            Vec3 direction =
+                    otherLocalPosition.subtract(center);
+
+            Vec3 localPosition = center.add(
+                    getAttachmentOffset(state, direction)
+            );
 
             return new ResolvedEndpoint(
                     ship,
@@ -723,13 +798,18 @@ public final class RopeCollisionManager {
         BlockState state =
                 level.getBlockState(endpoint.storagePos());
 
-        if (!(state.getBlock() instanceof KxentBlock)) {
+        if (!isRopeAnchor(state)) {
             return null;
         }
 
-        Vec3 worldPosition = Vec3.atCenterOf(
-                endpoint.storagePos()
-        ).add(getAttachmentOffset(state));
+        Vec3 center = Vec3.atCenterOf(endpoint.storagePos());
+
+        Vec3 direction =
+                otherWorldPosition.subtract(center);
+
+        Vec3 worldPosition = center.add(
+                getAttachmentOffset(state, direction)
+        );
 
         return new ResolvedEndpoint(
                 null,
@@ -737,7 +817,32 @@ public final class RopeCollisionManager {
                 state
         );
     }
+    private static boolean isRopeAnchor(BlockState state) {
+        return state.getBlock() instanceof KxentBlock
+                || state.getBlock() instanceof MastBlock;
+    }
+    private static Vec3 resolveEndpointCenter(
+            Level level,
+            RopeSyncPayload.Endpoint endpoint
+    ) {
+        if (endpoint.shipUuid() != null) {
 
+            ShipEntity ship = ShipRegistry.findByUUID(
+                    level,
+                    endpoint.shipUuid()
+            );
+
+            if (ship == null || ship.isRemoved()) {
+                return null;
+            }
+
+            return ship.localToWorldPhysics(
+                    Vec3.atCenterOf(endpoint.localPos())
+            );
+        }
+
+        return Vec3.atCenterOf(endpoint.storagePos());
+    }
     private record ResolvedEndpoint(
             ShipEntity ship,
             Vec3 position,
@@ -750,16 +855,86 @@ public final class RopeCollisionManager {
         }
     }
 
-    private static Vec3 getAttachmentOffset(BlockState state) {
+    private static Vec3 getAttachmentOffset(
+            BlockState state,
+            Vec3 direction
+    ) {
+        // Кнехт — оставляем прежнее поведение.
+        if (state.getBlock() instanceof KxentBlock) {
 
-        Direction facing =
-                state.getValue(KxentBlock.FACING);
+            Direction facing =
+                    state.getValue(KxentBlock.FACING);
 
-        return new Vec3(
-                facing.getStepX(),
-                facing.getStepY(),
-                facing.getStepZ()
-        ).scale(0.10);
+            return new Vec3(
+                    facing.getStepX(),
+                    facing.getStepY(),
+                    facing.getStepZ()
+            ).scale(0.10);
+        }
+
+        // Мачта — крепление к середине боковой грани.
+        if (state.getBlock() instanceof MastBlock) {
+
+            Direction.Axis axis =
+                    state.getValue(RotatedPillarBlock.AXIS);
+
+            double x = Math.abs(direction.x);
+            double y = Math.abs(direction.y);
+            double z = Math.abs(direction.z);
+
+            return switch (axis) {
+
+                case X -> {
+                    if (y >= z) {
+                        yield new Vec3(
+                                0.0,
+                                direction.y < 0.0 ? -0.25 : 0.25,
+                                0.0
+                        );
+                    }
+
+                    yield new Vec3(
+                            0.0,
+                            0.0,
+                            direction.z < 0.0 ? -0.25 : 0.25
+                    );
+                }
+
+                case Y -> {
+                    if (x >= z) {
+                        yield new Vec3(
+                                direction.x < 0.0 ? -0.25 : 0.25,
+                                0.0,
+                                0.0
+                        );
+                    }
+
+                    yield new Vec3(
+                            0.0,
+                            0.0,
+                            direction.z < 0.0 ? -0.25 : 0.25
+                    );
+                }
+
+                case Z -> {
+                    if (x >= y) {
+                        yield new Vec3(
+                                direction.x < 0.0 ? -0.25 : 0.25,
+                                0.0,
+                                0.0
+                        );
+                    }
+
+                    yield new Vec3(
+                            0.0,
+                            direction.y < 0.0 ? -0.25 : 0.25,
+                            0.0
+                    );
+                }
+            };
+        }
+
+        return Vec3.ZERO;
     }
 
     // =========================================================

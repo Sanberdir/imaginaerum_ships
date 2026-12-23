@@ -8,6 +8,7 @@
     "ContainerOpenersCounterMixin",
     "CropBlockMixin",
     "ExplosionAccessor",
+    "LivingEntityRopeClimbMixin",
     "PlayerShipReachMixin",
     "ServerLevelEntityGetterMixin",
     "ServerLevelParticleMixin",

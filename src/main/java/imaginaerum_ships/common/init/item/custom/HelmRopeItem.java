@@ -1,8 +1,9 @@
 package imaginaerum_ships.common.init.item.custom;
 
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.custom.KxentBlock;
-
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.custom.MastBlock;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.rope.RopeConnectionsSavedData;
+
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.nbt.CompoundTag;
@@ -17,10 +18,10 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.CustomData;
 import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 
 public class HelmRopeItem extends Item {
+
     private static final String PENDING_KEY = "ImaginaerumPendingKxent";
     private static final String DIMENSION_KEY = "Dimension";
 
@@ -28,20 +29,37 @@ public class HelmRopeItem extends Item {
         super(properties);
     }
 
+    private static boolean isRopeAnchor(BlockState state) {
+        return state.getBlock() instanceof KxentBlock
+                || state.getBlock() instanceof MastBlock;
+    }
+
+    private static boolean hasRope(BlockState state) {
+        if (state.getBlock() instanceof KxentBlock) {
+            return state.getValue(KxentBlock.ROPE);
+        }
+
+        if (state.getBlock() instanceof MastBlock) {
+            return state.getValue(MastBlock.ROPE);
+        }
+
+        return false;
+    }
+
     @Override
     public InteractionResult useOn(UseOnContext context) {
+
         Level level = context.getLevel();
+
         BlockPos clickedPos = context.getClickedPos().immutable();
+
         BlockState clickedState = level.getBlockState(clickedPos);
 
-        // Предмет работает только по кнехтам. Для остальных блоков
-        // оставляем стандартную обработку Minecraft.
-        if (!(clickedState.getBlock() instanceof KxentBlock)) {
+        // Кнехты и мачты являются точками крепления.
+        if (!isRopeAnchor(clickedState)) {
             return InteractionResult.PASS;
         }
 
-        // На клиенте только подтверждаем взаимодействие. Все данные
-        // о соединении изменяются исключительно на сервере.
         if (level.isClientSide) {
             return InteractionResult.sidedSuccess(true);
         }
@@ -51,46 +69,83 @@ public class HelmRopeItem extends Item {
         }
 
         Player player = context.getPlayer();
+
         if (player == null) {
             return InteractionResult.FAIL;
         }
 
         ItemStack stack = context.getItemInHand();
-        RopeConnectionsSavedData connections = RopeConnectionsSavedData.get(serverLevel);
+
+        RopeConnectionsSavedData connections =
+                RopeConnectionsSavedData.get(serverLevel);
+
         CompoundTag root = readCustomData(stack);
 
-        // Первый кнехт: сохраняем его координаты прямо в компоненте предмета.
+        // -------------------------------------------------
+        // FIRST ENDPOINT
+        // -------------------------------------------------
+
         if (!root.contains(PENDING_KEY, Tag.TAG_COMPOUND)) {
-            if (clickedState.getValue(KxentBlock.ROPE) || connections.isConnected(clickedPos)) {
+
+            if (hasRope(clickedState)
+                    || connections.isConnected(clickedPos)) {
+
                 player.displayClientMessage(
-                        Component.literal("Этот кнехт уже соединён."), true
+                        Component.literal("Эта точка крепления уже соединена."),
+                        true
                 );
+
                 return InteractionResult.FAIL;
             }
 
             CompoundTag pending = new CompoundTag();
-            pending.putString(DIMENSION_KEY, serverLevel.dimension().location().toString());
+
+            pending.putString(
+                    DIMENSION_KEY,
+                    serverLevel.dimension().location().toString()
+            );
+
             pending.putInt("X", clickedPos.getX());
             pending.putInt("Y", clickedPos.getY());
             pending.putInt("Z", clickedPos.getZ());
+
             root.put(PENDING_KEY, pending);
-            stack.set(DataComponents.CUSTOM_DATA, CustomData.of(root));
+
+            stack.set(
+                    DataComponents.CUSTOM_DATA,
+                    CustomData.of(root)
+            );
 
             player.displayClientMessage(
-                    Component.literal("Первый кнехт выбран. Выбери второй кнехт."), true
+                    Component.literal("Первая точка крепления выбрана. Выбери вторую."),
+                    true
             );
+
             return InteractionResult.SUCCESS;
         }
 
+        // -------------------------------------------------
+        // SECOND ENDPOINT
+        // -------------------------------------------------
+
         CompoundTag pending = root.getCompound(PENDING_KEY);
+
         String selectedDimension = pending.getString(DIMENSION_KEY);
-        String currentDimension = serverLevel.dimension().location().toString();
+
+        String currentDimension =
+                serverLevel.dimension().location().toString();
 
         if (!currentDimension.equals(selectedDimension)) {
+
             clearPending(stack);
+
             player.displayClientMessage(
-                    Component.literal("Выбор сброшен: кнехты должны находиться в одном измерении."), true
+                    Component.literal(
+                            "Выбор сброшен: точки крепления должны находиться в одном измерении."
+                    ),
+                    true
             );
+
             return InteractionResult.FAIL;
         }
 
@@ -101,40 +156,63 @@ public class HelmRopeItem extends Item {
         );
 
         if (firstPos.equals(clickedPos)) {
+
             clearPending(stack);
+
             player.displayClientMessage(
-                    Component.literal("Выбор первого кнехта отменён."), true
+                    Component.literal("Выбор первой точки отменён."),
+                    true
             );
+
             return InteractionResult.SUCCESS;
         }
 
         BlockState firstState = serverLevel.getBlockState(firstPos);
-        if (!(firstState.getBlock() instanceof KxentBlock)
-                || firstState.getValue(KxentBlock.ROPE)
+
+        if (!isRopeAnchor(firstState)
+                || hasRope(firstState)
                 || connections.isConnected(firstPos)) {
+
             clearPending(stack);
+
             player.displayClientMessage(
-                    Component.literal("Первый кнехт больше нельзя использовать. Выбор сброшен."), true
+                    Component.literal(
+                            "Первая точка крепления больше недоступна. Выбор сброшен."
+                    ),
+                    true
             );
+
             return InteractionResult.FAIL;
         }
 
-        if (clickedState.getValue(KxentBlock.ROPE) || connections.isConnected(clickedPos)) {
+        if (hasRope(clickedState)
+                || connections.isConnected(clickedPos)) {
+
             player.displayClientMessage(
-                    Component.literal("Второй кнехт уже соединён."), true
+                    Component.literal("Вторая точка крепления уже соединена."),
+                    true
             );
+
             return InteractionResult.FAIL;
         }
 
-        // Сохраняем пару независимо от визуального состояния блоков.
+        // -------------------------------------------------
+        // CREATE CONNECTION
+        // -------------------------------------------------
+
         if (!connections.addConnection(
                 serverLevel,
                 firstPos,
                 clickedPos
         )) {
+
             player.displayClientMessage(
-                    Component.literal("Не удалось создать соединение: кнехт занят или расстояние превышает 6 блоков."), true
+                    Component.literal(
+                            "Не удалось создать соединение: точка занята или расстояние слишком велико."
+                    ),
+                    true
             );
+
             return InteractionResult.FAIL;
         }
 
@@ -145,24 +223,35 @@ public class HelmRopeItem extends Item {
         }
 
         player.awardStat(Stats.ITEM_USED.get(this));
+
         player.displayClientMessage(
-                Component.literal("Кнехты соединены."), true
+                Component.literal("Верёвка закреплена. Точки соединены."),
+                true
         );
+
         return InteractionResult.SUCCESS;
     }
 
     private static CompoundTag readCustomData(ItemStack stack) {
-        return stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
+        return stack.getOrDefault(
+                DataComponents.CUSTOM_DATA,
+                CustomData.EMPTY
+        ).copyTag();
     }
 
     private static void clearPending(ItemStack stack) {
+
         CompoundTag root = readCustomData(stack);
+
         root.remove(PENDING_KEY);
 
         if (root.isEmpty()) {
             stack.remove(DataComponents.CUSTOM_DATA);
         } else {
-            stack.set(DataComponents.CUSTOM_DATA, CustomData.of(root));
+            stack.set(
+                    DataComponents.CUSTOM_DATA,
+                    CustomData.of(root)
+            );
         }
     }
 }

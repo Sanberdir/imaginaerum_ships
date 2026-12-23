@@ -24,5 +24,6 @@ public class TabShips {
                         output.accept(InitBlocksShips.STEERING_WHEEL);
                         output.accept(InitBlocksShips.KXENT);
                         output.accept(InitItemsShips.HELM_ROPE);
+                        output.accept(InitBlocksShips.MAST);
                     }).build());
 }

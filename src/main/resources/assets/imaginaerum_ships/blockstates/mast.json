@@ -1,0 +1,29 @@
+{
+  "variants": {
+    "axis=x,rope=false": {
+      "model": "imaginaerum_ships:block/mast",
+      "x": 90,
+      "y": 90
+    },
+    "axis=y,rope=false": {
+      "model": "imaginaerum_ships:block/mast"
+    },
+    "axis=z,rope=false": {
+      "model": "imaginaerum_ships:block/mast",
+      "x": 90
+    },
+
+    "axis=x,rope=true": {
+      "model": "imaginaerum_ships:block/rope_mast",
+      "x": 90,
+      "y": 90
+    },
+    "axis=y,rope=true": {
+      "model": "imaginaerum_ships:block/rope_mast"
+    },
+    "axis=z,rope=true": {
+      "model": "imaginaerum_ships:block/rope_mast",
+      "x": 90
+    }
+  }
+}

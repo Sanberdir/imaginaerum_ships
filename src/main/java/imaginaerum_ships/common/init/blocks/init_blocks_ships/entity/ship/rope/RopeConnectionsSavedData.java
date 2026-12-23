@@ -1,6 +1,7 @@
 package imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.rope;
 
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.custom.KxentBlock;
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.custom.MastBlock;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.ShipEntity;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.plot.ShipPlot;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.plot.ShipPlotManager;
@@ -357,7 +358,164 @@ public final class RopeConnectionsSavedData extends SavedData {
     public boolean isConnected(BlockPos pos) {
         return endpointToLink.containsKey(pos);
     }
+    public boolean removeShipConnection(
+            ServerLevel level,
+            ShipEntity ship,
+            BlockPos localPos
+    ) {
+        if (ship == null
+                || ship.isRemoved()
+                || ship.getPlot() == null) {
+            return false;
+        }
 
+        UUID shipUuid = ship.getUUID();
+
+        BlockPos expectedStoragePos =
+                ship.getPlot().toPlot(localPos);
+
+        UUID connectionId = null;
+
+        // Ищем соединение непосредственно по его концам.
+        for (Map.Entry<UUID, RopeSyncPayload.Link> entry
+                : links.entrySet()) {
+
+            RopeSyncPayload.Link link = entry.getValue();
+
+            if (matchesShipEndpointForRemoval(
+                    link.first(),
+                    shipUuid,
+                    localPos,
+                    expectedStoragePos
+            ) || matchesShipEndpointForRemoval(
+                    link.second(),
+                    shipUuid,
+                    localPos,
+                    expectedStoragePos
+            )) {
+                connectionId = entry.getKey();
+                break;
+            }
+        }
+
+        if (connectionId == null) {
+            System.out.println(
+                    "[ROPE REMOVE SHIP] Connection not found"
+                            + " ship=" + shipUuid
+                            + " localPos=" + localPos
+                            + " storagePos=" + expectedStoragePos
+            );
+
+            return false;
+        }
+
+        return removeConnectionById(level, connectionId);
+    }
+
+    private static boolean matchesShipEndpointForRemoval(
+            RopeSyncPayload.Endpoint endpoint,
+            UUID shipUuid,
+            BlockPos localPos,
+            BlockPos expectedStoragePos
+    ) {
+        return (
+                shipUuid.equals(endpoint.shipUuid())
+                        && localPos.equals(endpoint.localPos())
+        ) || expectedStoragePos.equals(endpoint.storagePos());
+    }
+
+    private boolean removeConnectionById(
+            ServerLevel level,
+            UUID id
+    ) {
+        RopeSyncPayload.Link link = links.remove(id);
+
+        if (link == null) {
+            return false;
+        }
+
+        endpointToLink.remove(link.first().storagePos(), id);
+        endpointToLink.remove(link.second().storagePos(), id);
+
+        setRopeFlag(
+                level,
+                link.first().storagePos(),
+                false
+        );
+
+        setRopeFlag(
+                level,
+                link.second().storagePos(),
+                false
+        );
+
+        setDirty();
+
+        RopeCollisionManager.invalidate(level);
+
+        sync(level);
+
+        System.out.println(
+                "[ROPE REMOVE SHIP] Removed connection " + id
+        );
+
+        return true;
+    }
+    public BlockPos findShipEndpointStoragePos(
+            ShipEntity ship,
+            BlockPos localPos
+    ) {
+        if (ship == null || ship.getPlot() == null) {
+            return null;
+        }
+
+        UUID shipUuid = ship.getUUID();
+
+        BlockPos expectedStoragePos =
+                ship.getPlot().toPlot(localPos);
+
+        for (RopeSyncPayload.Link link : links.values()) {
+
+            RopeSyncPayload.Endpoint first = link.first();
+            RopeSyncPayload.Endpoint second = link.second();
+
+            if (matchesShipEndpoint(
+                    first,
+                    shipUuid,
+                    localPos,
+                    expectedStoragePos
+            )) {
+                return first.storagePos();
+            }
+
+            if (matchesShipEndpoint(
+                    second,
+                    shipUuid,
+                    localPos,
+                    expectedStoragePos
+            )) {
+                return second.storagePos();
+            }
+        }
+
+        return null;
+    }
+
+    private static boolean matchesShipEndpoint(
+            RopeSyncPayload.Endpoint endpoint,
+            UUID shipUuid,
+            BlockPos localPos,
+            BlockPos expectedStoragePos
+    ) {
+        // Основная проверка: UUID корабля и локальная позиция.
+        if (shipUuid.equals(endpoint.shipUuid())
+                && localPos.equals(endpoint.localPos())) {
+            return true;
+        }
+
+        // Совместимость со старыми сохранёнными соединениями.
+        return expectedStoragePos.equals(endpoint.storagePos());
+    }
     public boolean addConnection(
             ServerLevel level,
             BlockPos firstPos,
@@ -375,8 +533,8 @@ public final class RopeConnectionsSavedData extends SavedData {
             return false;
         }
 
-        if (!(level.getBlockState(first).getBlock() instanceof KxentBlock)
-                || !(level.getBlockState(second).getBlock() instanceof KxentBlock)) {
+        if (!isRopeAnchor(level.getBlockState(first))
+                || !isRopeAnchor(level.getBlockState(second))) {
             return false;
         }
 
@@ -631,26 +789,94 @@ public final class RopeConnectionsSavedData extends SavedData {
                 Vec3.atCenterOf(endpoint.localPos())
         );
     }
+
+    private static boolean isRopeAnchor(BlockState state) {
+        return state.getBlock() instanceof KxentBlock
+                || state.getBlock() instanceof MastBlock;
+    }
     private static void setRopeFlag(
             ServerLevel level,
             BlockPos pos,
             boolean connected
     ) {
+        // =====================================================
+        // 1. ПРОВЕРЯЕМ, НЕ НАХОДИТСЯ ЛИ БЛОК НА КОРАБЛЕ
+        // =====================================================
+
+        ShipPlot plot = ShipPlotManager.findPlot(
+                level,
+                pos.getX() + 0.5,
+                pos.getZ() + 0.5
+        );
+
+        if (plot != null) {
+
+            ShipEntity ship = plot.getShip();
+
+            if (ship != null
+                    && !ship.isRemoved()
+                    && ship.getPlot() == plot) {
+
+                // Координаты Plot переводим в локальные координаты корабля.
+                BlockPos localPos = plot.toLocal(pos);
+
+                BlockState state = ship.getShipBlockState(localPos);
+
+                if (state.getBlock() instanceof KxentBlock) {
+
+                    if (state.getValue(KxentBlock.ROPE) != connected) {
+                        ship.setShipBlock(
+                                localPos,
+                                state.setValue(KxentBlock.ROPE, connected)
+                        );
+                    }
+
+                    return;
+                }
+
+                if (state.getBlock() instanceof MastBlock) {
+
+                    if (state.getValue(MastBlock.ROPE) != connected) {
+                        ship.setShipBlock(
+                                localPos,
+                                state.setValue(MastBlock.ROPE, connected)
+                        );
+                    }
+
+                    return;
+                }
+            }
+        }
+
+        // =====================================================
+        // 2. ОБЫЧНЫЙ МИР
+        // =====================================================
+
         BlockState state = level.getBlockState(pos);
 
-        if (!(state.getBlock() instanceof KxentBlock)) {
+        if (state.getBlock() instanceof KxentBlock) {
+
+            if (state.getValue(KxentBlock.ROPE) != connected) {
+                level.setBlock(
+                        pos,
+                        state.setValue(KxentBlock.ROPE, connected),
+                        Block.UPDATE_ALL
+                );
+            }
+
             return;
         }
 
-        if (state.getValue(KxentBlock.ROPE) == connected) {
-            return;
-        }
+        if (state.getBlock() instanceof MastBlock) {
 
-        level.setBlock(
-                pos,
-                state.setValue(KxentBlock.ROPE, connected),
-                Block.UPDATE_ALL
-        );
+            if (state.getValue(MastBlock.ROPE) != connected) {
+                level.setBlock(
+                        pos,
+                        state.setValue(MastBlock.ROPE, connected),
+                        Block.UPDATE_ALL
+                );
+            }
+        }
     }
 
     // ---------------------------------------------------------
@@ -661,28 +887,13 @@ public final class RopeConnectionsSavedData extends SavedData {
             ServerLevel level,
             BlockPos endpoint
     ) {
-
-        UUID id = endpointToLink.remove(endpoint);
+        UUID id = endpointToLink.get(endpoint);
 
         if (id == null) {
             return;
         }
 
-        RopeSyncPayload.Link link = links.remove(id);
-
-        if (link != null) {
-
-            endpointToLink.remove(link.first().storagePos());
-            endpointToLink.remove(link.second().storagePos());
-
-            setRopeFlag(level, link.first().storagePos(), false);
-            setRopeFlag(level, link.second().storagePos(), false);
-        }
-
-        setDirty();
-        RopeCollisionManager.invalidate(level);
-        // Немедленно удаляем верёвку на клиентах.
-        sync(level);
+        removeConnectionById(level, id);
     }
 
     // ---------------------------------------------------------

@@ -2,6 +2,7 @@ package imaginaerum_ships.common.init.blocks.init_blocks_ships;
 
 import imaginaerum_ships.ImaginaerumShips;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.custom.KxentBlock;
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.custom.MastBlock;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.custom.ShipyardBlock;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.custom.SteeringWheelBlock;
 import imaginaerum_ships.common.init.item.InitItemsShips;
@@ -29,11 +30,17 @@ public class InitBlocksShips {
                     .mapColor(MapColor.WOOD)
                     .strength(2.5F)
                     .sound(SoundType.NETHER_WOOD)));
+
     public static final DeferredBlock<Block> KXENT = registerBlock("kxent",
             () -> new KxentBlock(BlockBehaviour.Properties.of()
                     .mapColor(MapColor.WOOD)
                     .strength(2.5F)
                     .sound(SoundType.METAL)));
+    public static final DeferredBlock<Block> MAST = registerBlock("mast",
+            () -> new MastBlock(BlockBehaviour.Properties.of()
+                    .mapColor(MapColor.WOOD)
+                    .strength(2.5F)
+                    .sound(SoundType.NETHER_WOOD)));
 
     private static <T extends Block> DeferredBlock<T> registerBlock(String name, Supplier<T> block) {
         DeferredBlock<T> toReturn = BLOCKS.register(name, block);

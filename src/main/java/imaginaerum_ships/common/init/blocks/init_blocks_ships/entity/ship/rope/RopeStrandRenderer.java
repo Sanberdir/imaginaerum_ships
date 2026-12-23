@@ -7,6 +7,7 @@ import com.mojang.blaze3d.vertex.VertexConsumer;
 import imaginaerum_ships.ImaginaerumShips;
 
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.custom.KxentBlock;
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.custom.MastBlock;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.ShipBlockGetter;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.ShipEntity;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.hanging.ShipHangingTransform;
@@ -26,6 +27,7 @@ import net.minecraft.util.RandomSource;
 
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.block.RotatedPillarBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 
@@ -153,12 +155,14 @@ public final class RopeStrandRenderer {
             Vec3 start = resolveEndpoint(
                     level,
                     link.first(),
+                    link.second(),
                     partialTick
             );
 
             Vec3 end = resolveEndpoint(
                     level,
                     link.second(),
+                    link.first(),
                     partialTick
             );
 
@@ -213,19 +217,28 @@ public final class RopeStrandRenderer {
                         link.second().localPos()
                 );
 
-                if (firstState.getBlock() instanceof KxentBlock
-                        && secondState.getBlock() instanceof KxentBlock) {
+                if (isRopeAnchor(firstState)
+                        && isRopeAnchor(secondState)) {
 
-                    curveStart = Vec3.atCenterOf(
+                    Vec3 firstLocal = Vec3.atCenterOf(
                             link.first().localPos()
-                    ).add(getAttachmentOffset(firstState));
+                    );
 
-                    curveEnd = Vec3.atCenterOf(
+                    Vec3 secondLocal = Vec3.atCenterOf(
                             link.second().localPos()
-                    ).add(getAttachmentOffset(secondState));
+                    );
 
-                    collisionBlocks =
-                            new ShipBlockGetter(ropeShip);
+                    Vec3 direction = secondLocal.subtract(firstLocal);
+
+                    curveStart = firstLocal.add(
+                            getAttachmentOffset(firstState, direction)
+                    );
+
+                    curveEnd = secondLocal.add(
+                            getAttachmentOffset(secondState, direction.scale(-1.0))
+                    );
+
+                    collisionBlocks = new ShipBlockGetter(ropeShip);
                 }
 
             } else if (bothWorld) {
@@ -359,14 +372,35 @@ public final class RopeStrandRenderer {
     private static Vec3 resolveEndpoint(
             ClientLevel level,
             RopeSyncPayload.Endpoint endpoint,
+            RopeSyncPayload.Endpoint otherEndpoint,
             float partialTick
     ) {
-        BlockPos storagePos = endpoint.storagePos();
+        BlockState state = resolveEndpointState(level, endpoint);
 
-        // -----------------------------------------------------
-        // KXENT ON SHIP
-        // -----------------------------------------------------
+        if (!isRopeAnchor(state)) {
+            return null;
+        }
 
+        Vec3 center = resolveEndpointCenter(
+                level,
+                endpoint,
+                partialTick
+        );
+
+        Vec3 otherCenter = resolveEndpointCenter(
+                level,
+                otherEndpoint,
+                partialTick
+        );
+
+        if (center == null || otherCenter == null) {
+            return null;
+        }
+
+        Vec3 direction = otherCenter.subtract(center);
+
+        // Для корабля направление переводим
+        // в локальную систему координат корабля.
         if (endpoint.shipUuid() != null) {
 
             ShipEntity ship = findShip(
@@ -378,56 +412,123 @@ public final class RopeStrandRenderer {
                 return null;
             }
 
-            BlockState state =
-                    ship.getShipBlockState(endpoint.localPos());
+            if (endpoint.shipUuid().equals(otherEndpoint.shipUuid())) {
 
-            if (!(state.getBlock() instanceof KxentBlock)) {
-                return null;
+                direction = Vec3.atCenterOf(otherEndpoint.localPos())
+                        .subtract(Vec3.atCenterOf(endpoint.localPos()));
+
+            } else {
+
+                direction = ship.worldToLocal(otherCenter)
+                        .subtract(ship.worldToLocal(center));
             }
 
-            Vec3 offset = getAttachmentOffset(state);
-
-            Vec3 plotPosition =
-                    Vec3.atCenterOf(storagePos).add(offset);
+            Vec3 offset = getAttachmentOffset(state, direction);
 
             return ShipHangingTransform.plotToWorld(
                     ship,
-                    plotPosition,
+                    Vec3.atCenterOf(endpoint.storagePos()).add(offset),
                     partialTick
             );
         }
 
-        // -----------------------------------------------------
-        // KXENT IN NORMAL WORLD
-        // -----------------------------------------------------
+        return center.add(
+                getAttachmentOffset(state, direction)
+        );
+    }
+    private static Vec3 resolveEndpointCenter(
+            ClientLevel level,
+            RopeSyncPayload.Endpoint endpoint,
+            float partialTick
+    ) {
+        if (endpoint.shipUuid() != null) {
 
-        BlockState state =
-                level.getBlockState(storagePos);
+            ShipEntity ship = findShip(
+                    level,
+                    endpoint.shipUuid()
+            );
 
-        if (!(state.getBlock() instanceof KxentBlock)) {
-            return null;
+            if (ship == null || ship.isRemoved()) {
+                return null;
+            }
+
+            return ShipHangingTransform.plotToWorld(
+                    ship,
+                    Vec3.atCenterOf(endpoint.storagePos()),
+                    partialTick
+            );
         }
 
-        return Vec3.atCenterOf(storagePos)
-                .add(getAttachmentOffset(state));
+        return Vec3.atCenterOf(endpoint.storagePos());
     }
-
 
     // =========================================================
     // ATTACHMENT
     // =========================================================
 
     private static Vec3 getAttachmentOffset(
-            BlockState state
+            BlockState state,
+            Vec3 direction
     ) {
-        Direction facing =
-                state.getValue(KxentBlock.FACING);
+        // Кнехт: сохраняем прежнее поведение.
+        if (state.getBlock() instanceof KxentBlock) {
 
-        return new Vec3(
-                facing.getStepX(),
-                facing.getStepY(),
-                facing.getStepZ()
-        ).scale(0.10);
+            Direction facing = state.getValue(KxentBlock.FACING);
+
+            return new Vec3(
+                    facing.getStepX(),
+                    facing.getStepY(),
+                    facing.getStepZ()
+            ).scale(0.025);
+        }
+
+        // Мачта: середина боковой грани.
+        if (state.getBlock() instanceof MastBlock) {
+
+            Direction.Axis axis =
+                    state.getValue(RotatedPillarBlock.AXIS);
+
+            double x = direction.x;
+            double y = direction.y;
+            double z = direction.z;
+
+            return switch (axis) {
+
+                // Мачта вдоль X: боковые грани по Y или Z.
+                case X -> {
+                    if (Math.abs(y) >= Math.abs(z)) {
+                        yield new Vec3(0, y >= 0 ? 0.25 : -0.25, 0);
+                    }
+
+                    yield new Vec3(0, 0, z >= 0 ? 0.25 : -0.25);
+                }
+
+                // Вертикальная мачта: боковые грани по X или Z.
+                case Y -> {
+                    if (Math.abs(x) >= Math.abs(z)) {
+                        yield new Vec3(x >= 0 ? 0.25 : -0.25, 0, 0);
+                    }
+
+                    yield new Vec3(0, 0, z >= 0 ? 0.25 : -0.25);
+                }
+
+                // Мачта вдоль Z: боковые грани по X или Y.
+                case Z -> {
+                    if (Math.abs(x) >= Math.abs(y)) {
+                        yield new Vec3(x >= 0 ? 0.25 : -0.25, 0, 0);
+                    }
+
+                    yield new Vec3(0, y >= 0 ? 0.25 : -0.25, 0);
+                }
+            };
+        }
+
+        return Vec3.ZERO;
+    }
+    private static boolean isRopeAnchor(BlockState state) {
+        return state != null
+                && (state.getBlock() instanceof KxentBlock
+                || state.getBlock() instanceof MastBlock);
     }
     private static BlockState resolveEndpointState(
             ClientLevel level,
@@ -519,21 +620,38 @@ public final class RopeStrandRenderer {
 
 
     private static Vec3 getWallNormal(BlockState state) {
-        if (state == null
-                || !(state.getBlock() instanceof KxentBlock)) {
+
+        if (state == null) {
             return null;
         }
 
-        Direction facing = state.getValue(KxentBlock.FACING);
+        if (state.getBlock() instanceof KxentBlock) {
 
-        if (facing.getAxis() == Direction.Axis.Y) {
-            return null;
+            Direction facing = state.getValue(KxentBlock.FACING);
+
+            if (facing.getAxis() == Direction.Axis.Y) {
+                return null;
+            }
+
+            return new Vec3(
+                    facing.getStepX(),
+                    facing.getStepY(),
+                    facing.getStepZ()
+            ).normalize();
         }
 
-        return new Vec3(
-                facing.getStepX(),
-                facing.getStepY(),
-                facing.getStepZ()
-        ).normalize();
+        if (state.getBlock() instanceof MastBlock) {
+
+            Direction.Axis axis =
+                    state.getValue(RotatedPillarBlock.AXIS);
+
+            return switch (axis) {
+                case X -> new Vec3(0, 0, 1);
+                case Y -> new Vec3(1, 0, 0);
+                case Z -> new Vec3(1, 0, 0);
+            };
+        }
+
+        return null;
     }
 }

@@ -1,12 +1,19 @@
 package imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.rope;
 
 import imaginaerum_ships.ImaginaerumShips;
+
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.custom.KxentBlock;
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.custom.MastBlock;
+
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.ShipEntity;
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.breaking.ShipPicker;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.InteractionResult;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -19,12 +26,10 @@ import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 import net.neoforged.neoforge.event.level.BlockEvent;
 
 @EventBusSubscriber(
-        modid = ImaginaerumShips.MOD_ID,
-        bus = EventBusSubscriber.Bus.GAME
+        modid = ImaginaerumShips.MOD_ID
 )
 public final class RopeShearsHandler {
 
-    // ID предмета каната в реестре.
     private static final ResourceLocation ROPE_ITEM_ID =
             ResourceLocation.fromNamespaceAndPath(
                     ImaginaerumShips.MOD_ID,
@@ -33,102 +38,444 @@ public final class RopeShearsHandler {
 
     private RopeShearsHandler() {}
 
-    @SubscribeEvent
-    public static void onLeftClickBlock(PlayerInteractEvent.LeftClickBlock event) {
-
-        // Обрабатываем только сервер.
-        if (!(event.getLevel() instanceof ServerLevel level)) {
-            return;
+    private static boolean isRopeAnchor(BlockState state) {
+        return state.getBlock() instanceof KxentBlock
+                || state.getBlock() instanceof MastBlock;
+    }
+    private static boolean isConnected(
+            MastTarget target,
+            RopeConnectionsSavedData connections
+    ) {
+        if (target.ship() != null) {
+            return connections.findShipEndpointStoragePos(
+                    target.ship(),
+                    target.localPos()
+            ) != null;
         }
 
-        // Только первое нажатие, а не удержание кнопки.
-        if (event.getAction() != PlayerInteractEvent.LeftClickBlock.Action.START) {
-            return;
-        }
-
-        var player = event.getEntity();
-
-        // Обязательно Shift.
-        if (!player.isShiftKeyDown()) {
-            return;
-        }
-
-        if (!event.getItemStack().isEmpty()) {
-            return;
-        }
-
-        BlockPos pos = event.getPos();
-
-        // Только кнехт.
-        if (!(level.getBlockState(pos).getBlock() instanceof KxentBlock)) {
-            return;
-        }
-
-        RopeConnectionsSavedData connections =
-                RopeConnectionsSavedData.get(level);
-
-        // Нет каната — обычное взаимодействие.
-        if (!connections.isConnected(pos)) {
-            return;
-        }
-
-        // Запрещаем обычное разрушение блока.
-        event.setCanceled(true);
-
-// Удаляем соединение и сбрасываем ROPE у обоих кнехтов.
-        connections.removeConnection(level, pos);
-
-        // Возвращаем предмет каната.
-        Item ropeItem = BuiltInRegistries.ITEM.get(ROPE_ITEM_ID);
-
-        if (ropeItem != Items.AIR) {
-            ItemStack ropeStack = new ItemStack(ropeItem);
-
-            // Сначала пробуем положить в инвентарь.
-            if (!player.getInventory().add(ropeStack)) {
-                // Если места нет — выбрасываем рядом с игроком.
-                player.drop(ropeStack, false);
-            }
-        } else {
-            System.out.println(
-                    "[SHIP ROPE] ERROR: Rope item not found: " + ROPE_ITEM_ID
-            );
-        }
-
+        return connections.isConnected(target.storagePos());
+    }
+    private static Item getRopeItem() {
+        return BuiltInRegistries.ITEM.get(ROPE_ITEM_ID);
     }
 
-    @SubscribeEvent
-    public static void onKxentBreak(BlockEvent.BreakEvent event) {
-        if (!(event.getLevel() instanceof ServerLevel level)) {
+    private static void giveRope(
+            net.minecraft.world.entity.player.Player player
+    ) {
+        Item ropeItem = getRopeItem();
+
+        if (ropeItem == Items.AIR) {
             return;
         }
 
-        BlockPos pos = event.getPos();
-
-        if (!(event.getState().getBlock() instanceof KxentBlock)) {
-            return;
-        }
-
-        RopeConnectionsSavedData connections =
-                RopeConnectionsSavedData.get(level);
-
-        // Если кнехт не был соединён — ничего не выдаём.
-        if (!connections.isConnected(pos)) {
-            return;
-        }
-
-        var player = event.getPlayer();
-
-        ItemStack ropeStack =
-                new ItemStack(imaginaerum_ships.common.init.item.InitItemsShips.HELM_ROPE.get());
+        ItemStack ropeStack = new ItemStack(ropeItem);
 
         if (!player.getInventory().add(ropeStack)) {
             player.drop(ropeStack, false);
         }
+    }
 
-        // Удаляем соединение и сбрасываем ROPE у обоих кнехтов.
+
+
+    // =====================================================
+    // MAST TARGET
+    // =====================================================
+
+    private record MastTarget(
+            ShipEntity ship,
+            BlockPos localPos,
+            BlockPos storagePos,
+            BlockState state
+    ) {
+        boolean setWrapped(ServerLevel level, boolean wrapped) {
+
+            BlockState newState =
+                    state.setValue(MastBlock.ROPE, wrapped);
+
+            // Мачта находится на корабле.
+            if (ship != null) {
+                return ship.setShipBlock(localPos, newState);
+            }
+
+            // Мачта находится в обычном мире.
+            return level.setBlock(
+                    storagePos,
+                    newState,
+                    Block.UPDATE_ALL
+            );
+        }
+    }
+
+    private static MastTarget findMastTarget(
+            ServerLevel level,
+            ServerPlayer player,
+            BlockPos worldPos
+    ) {
+
+        double range = player.blockInteractionRange() + 2.0;
+
+        // Сначала проверяем корабль.
+        ShipPicker.Hit shipHit = ShipPicker.pick(
+                player,
+                range
+        );
+
+        if (shipHit != null) {
+
+            ShipEntity ship = shipHit.ship();
+
+            if (ship == null
+                    || ship.isRemoved()
+                    || ship.getPlot() == null) {
+                return null;
+            }
+
+            BlockPos localPos = shipHit.pos().immutable();
+
+            BlockState state =
+                    ship.getShipBlockState(localPos);
+
+            if (!(state.getBlock() instanceof MastBlock)) {
+                return null;
+            }
+
+            BlockPos plotPos =
+                    ship.getPlot().toPlot(localPos);
+
+            return new MastTarget(
+                    ship,
+                    localPos,
+                    plotPos,
+                    state
+            );
+        }
+
+        // Обычный мир.
+        if (!level.isLoaded(worldPos)) {
+            return null;
+        }
+
+        BlockState state = level.getBlockState(worldPos);
+
+        if (!(state.getBlock() instanceof MastBlock)) {
+            return null;
+        }
+
+        BlockPos pos = worldPos.immutable();
+
+        return new MastTarget(
+                null,
+                pos,
+                pos,
+                state
+        );
+    }
+
+    // =====================================================
+    // SHIFT + RIGHT CLICK WITH HELM_ROPE
+    // ПОЛНАЯ ОБМОТКА МАЧТЫ
+    // =====================================================
+    private static void cancelRightClick(
+            PlayerInteractEvent.RightClickBlock event
+    ) {
+        event.setCanceled(true);
+        event.setCancellationResult(InteractionResult.SUCCESS);
+    }
+
+    private static void cancelLeftClick(
+            PlayerInteractEvent.LeftClickBlock event
+    ) {
+        event.setCanceled(true);
+    }
+    @SubscribeEvent
+    public static void onRightClickMast(
+            PlayerInteractEvent.RightClickBlock event
+    ) {
+
+        if (!(event.getLevel() instanceof ServerLevel level)) {
+            return;
+        }
+
+        if (!(event.getEntity() instanceof ServerPlayer player)) {
+            return;
+        }
+
+        if (!player.isAlive()
+                || player.isSpectator()
+                || !player.isShiftKeyDown()) {
+            return;
+        }
+
+        ItemStack stack = event.getItemStack();
+
+        Item ropeItem = getRopeItem();
+
+        if (ropeItem == Items.AIR
+                || !stack.is(ropeItem)) {
+            return;
+        }
+
+        MastTarget target = findMastTarget(
+                level,
+                player,
+                event.getPos()
+        );
+
+        if (target == null) {
+            return;
+        }
+
+        RopeConnectionsSavedData connections =
+                RopeConnectionsSavedData.get(level);
+
+        // Не позволяем обматывать уже подключённую точку:
+        // у неё ROPE используется существующим соединением.
+        if (connections.isConnected(target.storagePos())) {
+            cancelRightClick(event);
+            return;
+        }
+
+        // Мачта уже полностью обвязана.
+        if (target.state().getValue(MastBlock.ROPE)) {
+            cancelRightClick(event);
+            return;
+        }
+
+        // Включаем полную обмотку.
+        if (!target.setWrapped(level, true)) {
+            return;
+        }
+
+        // Расходуем один канат.
+        stack.shrink(1);
+
+        cancelRightClick(event);
+
+        System.out.println(
+                "[ROPE MAST] Wrapped mast at "
+                        + target.storagePos()
+        );
+    }
+
+    // =====================================================
+    // LEFT CLICK
+    // СНЯТИЕ ОБМОТКИ И ОБЫЧНЫХ СОЕДИНЕНИЙ
+    // =====================================================
+
+    @SubscribeEvent
+    public static void onLeftClickBlock(
+            PlayerInteractEvent.LeftClickBlock event
+    ) {
+        if (!(event.getLevel() instanceof ServerLevel level)) {
+            return;
+        }
+
+        if (event.getAction()
+                != PlayerInteractEvent.LeftClickBlock.Action.START) {
+            return;
+        }
+
+        if (!(event.getEntity() instanceof ServerPlayer player)) {
+            return;
+        }
+
+        if (!player.getItemInHand(event.getHand()).isEmpty()) {
+            return;
+        }
+
+        RopeConnectionsSavedData connections =
+                RopeConnectionsSavedData.get(level);
+
+        boolean shift = player.isShiftKeyDown();
+
+        double range = player.blockInteractionRange() + 2.0;
+
+        // =====================================================
+        // 1. КОРАБЛЬ
+        // =====================================================
+
+        ShipPicker.Hit shipHit = ShipPicker.pick(
+                player,
+                range
+        );
+
+        if (shipHit != null) {
+
+            ShipEntity ship = shipHit.ship();
+
+            if (ship == null
+                    || ship.isRemoved()
+                    || ship.getPlot() == null) {
+                return;
+            }
+
+            BlockPos localPos = shipHit.pos().immutable();
+
+            BlockState state = ship.getShipBlockState(localPos);
+
+            if (!isRopeAnchor(state)) {
+                return;
+            }
+
+            // -------------------------------------------------
+            // SHIFT + ЛКМ — УДАЛЕНИЕ СОЕДИНЕНИЯ
+            // Одинаково для KxentBlock и MastBlock.
+            // -------------------------------------------------
+
+            if (shift) {
+
+                boolean removed = connections.removeShipConnection(
+                        level,
+                        ship,
+                        localPos
+                );
+
+                if (removed) {
+
+                    cancelLeftClick(event);
+
+                    giveRope(player);
+
+                    System.out.println(
+                            "[ROPE SHIP] Removed connection"
+                                    + " ship=" + ship.getUUID()
+                                    + " pos=" + localPos
+                    );
+                }
+
+                return;
+            }
+
+            // -------------------------------------------------
+            // ЛКМ — СНЯТИЕ ОТДЕЛЬНОЙ ОБМОТКИ МАЧТЫ
+            // -------------------------------------------------
+
+            if (state.getBlock() instanceof MastBlock
+                    && state.getValue(MastBlock.ROPE)
+                    && connections.findShipEndpointStoragePos(
+                    ship,
+                    localPos
+            ) == null) {
+
+                BlockState newState = state.setValue(
+                        MastBlock.ROPE,
+                        false
+                );
+
+                if (ship.setShipBlock(localPos, newState)) {
+
+                    cancelLeftClick(event);
+
+                    giveRope(player);
+
+                    System.out.println(
+                            "[ROPE SHIP] Unwrapped mast"
+                                    + " ship=" + ship.getUUID()
+                                    + " pos=" + localPos
+                    );
+                }
+            }
+
+            return;
+        }
+
+        // =====================================================
+        // 2. ОБЫЧНЫЙ МИР
+        // =====================================================
+
+        BlockPos pos = event.getPos();
+
+        if (!level.isLoaded(pos)) {
+            return;
+        }
+
+        BlockState state = level.getBlockState(pos);
+
+        if (!isRopeAnchor(state)) {
+            return;
+        }
+
+        // -----------------------------------------------------
+        // СНЯТИЕ ОТДЕЛЬНОЙ ОБМОТКИ МАЧТЫ
+        // -----------------------------------------------------
+
+        if (state.getBlock() instanceof MastBlock
+                && state.getValue(MastBlock.ROPE)
+                && !connections.isConnected(pos)) {
+
+            if (level.setBlock(
+                    pos,
+                    state.setValue(MastBlock.ROPE, false),
+                    Block.UPDATE_ALL
+            )) {
+
+                cancelLeftClick(event);
+
+                giveRope(player);
+            }
+
+            return;
+        }
+
+        // -----------------------------------------------------
+        // SHIFT + ЛКМ — УДАЛЕНИЕ СОЕДИНЕНИЯ
+        // -----------------------------------------------------
+
+        if (!shift || !connections.isConnected(pos)) {
+            return;
+        }
+
+        cancelLeftClick(event);
+
         connections.removeConnection(level, pos);
 
-        System.out.println("[SHIP ROPE] Rope returned to player: " + pos);
+        giveRope(player);
+    }
+
+    // =====================================================
+    // BLOCK BREAK
+    // =====================================================
+
+    @SubscribeEvent
+    public static void onAnchorBreak(
+            BlockEvent.BreakEvent event
+    ) {
+
+        if (!(event.getLevel() instanceof ServerLevel level)) {
+            return;
+        }
+
+        BlockPos pos = event.getPos();
+
+        BlockState state = event.getState();
+
+        if (!isRopeAnchor(state)) {
+            return;
+        }
+
+        RopeConnectionsSavedData connections =
+                RopeConnectionsSavedData.get(level);
+
+        // При разрушении отдельно обмотанной мачты
+        // возвращаем потраченный канат.
+        if (state.getBlock() instanceof MastBlock
+                && state.getValue(MastBlock.ROPE)
+                && !connections.isConnected(pos)) {
+
+            giveRope(event.getPlayer());
+            return;
+        }
+
+        // Старое поведение для соединений.
+        if (!connections.isConnected(pos)) {
+            return;
+        }
+
+        connections.removeConnection(
+                level,
+                pos
+        );
+
+        giveRope(event.getPlayer());
     }
 }

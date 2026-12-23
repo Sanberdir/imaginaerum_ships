@@ -1,6 +1,8 @@
 package imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.interaction;
 
+import imaginaerum_ships.ImaginaerumShips;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.custom.KxentBlock;
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.custom.MastBlock;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.ShipBlockEntityUpdatePayload;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.ShipBlockUpdatePayload;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.ShipEntity;
@@ -8,7 +10,9 @@ import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.place.
 
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.rope.RopeConnectionsSavedData;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundSource;
@@ -17,10 +21,7 @@ import net.minecraft.tags.BlockTags;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.ItemInteractionResult;
-import net.minecraft.world.item.AxeItem;
-import net.minecraft.world.item.BlockItem;
-import net.minecraft.world.item.HoneycombItem;
-import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.*;
 import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.level.GameType;
@@ -100,6 +101,51 @@ public final class ShipInteractionHandler {
         BlockState clicked = level.getBlockState(plotPos);
 
         if (clicked.isAir()) {
+            return;
+        }
+        // =====================================================
+// SHIFT + RIGHT CLICK WITH HELM_ROPE — WRAP SHIP MAST
+// =====================================================
+
+        Item ropeItem = BuiltInRegistries.ITEM.get(
+                ResourceLocation.fromNamespaceAndPath(
+                        ImaginaerumShips.MOD_ID,
+                        "helm_rope"
+                )
+        );
+
+        if (player.isShiftKeyDown()
+                && !stack.isEmpty()
+                && ropeItem != Items.AIR
+                && stack.is(ropeItem)
+                && clicked.getBlock() instanceof MastBlock) {
+
+            RopeConnectionsSavedData connections =
+                    RopeConnectionsSavedData.get(level);
+
+            // Не создаём соединение и не обматываем повторно.
+            if (!connections.isConnected(plotPos)
+                    && !clicked.getValue(MastBlock.ROPE)) {
+
+                boolean changed = ship.setShipBlock(
+                        p.pos(),
+                        clicked.setValue(MastBlock.ROPE, true)
+                );
+
+                if (changed) {
+                    stack.shrink(1);
+
+                    System.out.println(
+                            "[ROPE SHIP MAST] Wrapped:"
+                                    + " ship=" + ship.getUUID()
+                                    + " localPos=" + p.pos()
+                                    + " plotPos=" + plotPos
+                    );
+                }
+            }
+
+            // Важно: не допускаем перехода к выбору первой точки.
+            player.swing(hand, true);
             return;
         }
         if (clicked.getBlock() instanceof KxentBlock

@@ -330,8 +330,6 @@ final class RopeMeshRenderer {
                         level, lightShip, consumer, pose,
                         third, face, curve, frameCache, startDistance
                 );
-
-// Четвёртая вершина повторяет третью.
                 emitBentVertex(
                         level, lightShip, consumer, pose,
                         third, face, curve, frameCache, startDistance
@@ -339,12 +337,6 @@ final class RopeMeshRenderer {
             }
         }
     }
-
-
-    // =========================================================
-    // BENT VERTEX
-    // =========================================================
-
     private static void emitBentVertex(
             ClientLevel level,
             ShipEntity lightShip,

@@ -2,17 +2,24 @@ package imaginaerum_ships.client;
 
 import imaginaerum_ships.ImaginaerumShips;
 
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.custom.KxentBlock;
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.custom.MastBlock;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.ShipBlockGetter;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.breaking.ShipBreakPayload;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.breaking.ShipPicker;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.place.ShipPlacePayload;
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.rope.ShipMastWrapPayload;
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.rope.ShipRopeDetachPayload;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.BlockItem;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.state.BlockState;
@@ -88,6 +95,20 @@ public final class ShipClientInteraction {
         if (mode == GameType.ADVENTURE) return;
 
         BlockState state = hit.ship().getShipBlockState(hit.pos());
+        if (player.isShiftKeyDown()
+                && player.getMainHandItem().isEmpty()
+                && (state.getBlock() instanceof KxentBlock
+                || state.getBlock() instanceof MastBlock)
+                && state.getBlock() instanceof MastBlock
+                && state.getValue(MastBlock.ROPE)
+                || player.isShiftKeyDown()
+                && player.getMainHandItem().isEmpty()
+                && state.getBlock() instanceof KxentBlock
+                && state.getValue(KxentBlock.ROPE)) {
+
+            resetBreak();
+            return;
+        }
         if (!player.getMainHandItem().getItem().canAttackBlock(state, mc.level, hit.pos(), player)) return;
 
         if (mode.isCreative()) {
@@ -116,18 +137,9 @@ public final class ShipClientInteraction {
     }
 
     @SubscribeEvent
-    public static void onInteraction(InputEvent.InteractionKeyMappingTriggered event) {
-
-        if (!event.isUseItem()) {
-            return;
-        }
-
-        // NeoForge вызывает событие для обеих рук.
-        // Отправляем пакет только один раз.
-        if (event.getHand() != InteractionHand.MAIN_HAND) {
-            return;
-        }
-
+    public static void onInteraction(
+            InputEvent.InteractionKeyMappingTriggered event
+    ) {
         Minecraft mc = Minecraft.getInstance();
         LocalPlayer player = mc.player;
 
@@ -135,19 +147,99 @@ public final class ShipClientInteraction {
             return;
         }
 
-        // Получаем актуальное попадание по кораблю.
+        // =====================================================
+        // SHIFT + LEFT CLICK — СНЯТИЕ КАНАТА
+        // =====================================================
+
+        if (event.isAttack()) {
+
+            if (!player.isShiftKeyDown()
+                    || !player.getMainHandItem().isEmpty()) {
+                return;
+            }
+
+            ShipPicker.Hit hit = ShipPicker.pick(
+                    player,
+                    player.blockInteractionRange()
+            );
+
+            if (hit == null) {
+                return;
+            }
+
+            // Обычный блок ближе корабля — не вмешиваемся.
+            HitResult vanilla = mc.hitResult;
+
+            if (vanilla != null
+                    && vanilla.getType() != HitResult.Type.MISS
+                    && vanilla.getLocation().distanceToSqr(
+                    player.getEyePosition()
+            ) < hit.distSq()) {
+                return;
+            }
+
+            BlockState state = hit.ship().getShipBlockState(hit.pos());
+
+            if (!(state.getBlock() instanceof KxentBlock)
+                    && !(state.getBlock() instanceof MastBlock)) {
+                return;
+            }
+
+            // Нет каната — обычное разрушение не блокируем.
+            boolean hasRope;
+
+            if (state.getBlock() instanceof KxentBlock) {
+                hasRope = state.getValue(KxentBlock.ROPE);
+            } else {
+                hasRope = state.getValue(MastBlock.ROPE);
+            }
+
+            if (!hasRope) {
+                return;
+            }
+
+            target = hit;
+
+            System.out.println(
+                    "[SHIP ROPE CLIENT] Sending detach:"
+                            + " ship=" + hit.ship().getId()
+                            + " pos=" + hit.pos()
+            );
+
+            PacketDistributor.sendToServer(
+                    new ShipRopeDetachPayload(
+                            hit.ship().getId(),
+                            hit.pos()
+                    )
+            );
+
+            event.setSwingHand(true);
+            event.setCanceled(true);
+
+            return;
+        }
+
+        // =====================================================
+        // RIGHT CLICK — СТАРОЕ ПОВЕДЕНИЕ
+        // =====================================================
+
+        if (!event.isUseItem()) {
+            return;
+        }
+
+        if (event.getHand() != InteractionHand.MAIN_HAND) {
+            return;
+        }
+
         ShipPicker.Hit hit = ShipPicker.pick(
                 player,
                 player.blockInteractionRange()
         );
 
         if (hit == null) {
-            System.out.println("[SHIP ROPE CLIENT] No ship target on right click");
             return;
         }
 
-        // Если обычный блок находится ближе корабля,
-        // оставляем взаимодействие ванильному Minecraft.
         HitResult vanilla = mc.hitResult;
 
         if (vanilla != null
@@ -155,7 +247,6 @@ public final class ShipClientInteraction {
                 && vanilla.getLocation().distanceToSqr(
                 player.getEyePosition()
         ) < hit.distSq()) {
-
             return;
         }
 
@@ -169,13 +260,15 @@ public final class ShipClientInteraction {
                         + ", sneaking=" + player.isShiftKeyDown()
         );
 
-        PacketDistributor.sendToServer(new ShipPlacePayload(
-                hit.ship().getId(),
-                hit.pos(),
-                hit.face(),
-                hit.localHit(),
-                InteractionHand.MAIN_HAND
-        ));
+        PacketDistributor.sendToServer(
+                new ShipPlacePayload(
+                        hit.ship().getId(),
+                        hit.pos(),
+                        hit.face(),
+                        hit.localHit(),
+                        InteractionHand.MAIN_HAND
+                )
+        );
 
         event.setSwingHand(true);
         event.setCanceled(true);

@@ -1,6 +1,6 @@
 package imaginaerum_ships.mixin.level;
 
-import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.ShipSoundManager;
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.sound.ShipSoundManager;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.plot.ShipPlotManager;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
