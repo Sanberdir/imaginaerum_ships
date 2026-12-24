@@ -805,16 +805,7 @@ public final class RopeConnectionsSavedData extends SavedData {
                         oldLink.second().shipUuid()
                 );
 
-        System.out.println(
-                "[ROPE DEBUG]"
-                        + " shipA=" + oldLink.first().shipUuid()
-                        + " shipB=" + oldLink.second().shipUuid()
-                        + " sameShip=" + sameShip
-                        + " distance=" + distance
-                        + " minimum=" + minimumSlack
-                        + " old=" + oldLink.slack()
-                        + " next=" + nextSlack
-        );
+
         return updateSlack(
                 level,
                 id,
