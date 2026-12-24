@@ -1034,23 +1034,42 @@ public final class RopeConnectionsSavedData extends SavedData {
 
         direction = direction.normalize();
 
-        // Основная ось прохода каната через шкив.
+        // Горизонтальное направление внутри плоскости ролика.
         Vec3 ropeAxis = getPulleyRopeAxis(state);
 
-        // Дополнительное направление — вверх/вниз.
+        // Вертикальное направление внутри плоскости ролика.
         Vec3 verticalAxis = new Vec3(0, 1, 0);
 
-        double ropeAlignment = Math.abs(direction.dot(ropeAxis));
-        double verticalAlignment = Math.abs(direction.dot(verticalAxis));
+        // Нормаль к плоскости ролика.
+        // Это и есть запрещённое боковое направление.
+        Vec3 sideAxis = ropeAxis.cross(verticalAxis);
 
-        // Допускаем отклонение до 30 градусов
-        // относительно любой из двух разрешённых осей.
-        double bestAlignment = Math.max(
-                ropeAlignment,
-                verticalAlignment
+        if (sideAxis.lengthSqr() < 0.000001) {
+            return false;
+        }
+
+        sideAxis = sideAxis.normalize();
+
+        // Насколько канат отклоняется от плоскости ролика.
+        double sideAlignment = Math.abs(
+                direction.dot(sideAxis)
         );
 
-        boolean allowed = bestAlignment >= 0.8660254037844386;
+        // Допускаем отклонение максимум 30 градусов
+        // ОТ ПЛОСКОСТИ, а не от отдельных направлений.
+        boolean allowed = sideAlignment <= 0.5;
+
+        System.out.println(
+                "[ROPE PULLEY CHECK]"
+                        + " pos=" + pulleyEndpoint.storagePos()
+                        + " facing=" + state.getValue(PulleyBlock.FACING)
+                        + " rotation=" + state.getValue(PulleyBlock.ROTATION)
+                        + " ropeAxis=" + ropeAxis
+                        + " sideAxis=" + sideAxis
+                        + " direction=" + direction
+                        + " sideAlignment=" + sideAlignment
+                        + " allowed=" + allowed
+        );
 
         return allowed;
     }
@@ -1058,13 +1077,11 @@ public final class RopeConnectionsSavedData extends SavedData {
     private static Vec3 getPulleyRopeAxis(BlockState state) {
         Direction facing = state.getValue(PulleyBlock.FACING);
 
-        // Горизонтальная поверхность установки:
-        // направление зависит от ROTATION.
+        // Пол и потолок.
         if (facing.getAxis() == Direction.Axis.Y) {
 
             int rotation = state.getValue(PulleyBlock.ROTATION);
 
-            // ROTATION 1 и 3 — проход вдоль X.
             if ((rotation & 1) == 0) {
                 return new Vec3(0, 0, 1);
             }
@@ -1072,9 +1089,13 @@ public final class RopeConnectionsSavedData extends SavedData {
             return new Vec3(1, 0, 0);
         }
 
-        // Вертикальная поверхность установки:
-        // после поворота модели проход каната вертикальный.
-        return new Vec3(0, 1, 0);
+        // Крепление к северной или южной стене.
+        if (facing.getAxis() == Direction.Axis.Z) {
+            return new Vec3(0, 0, 1);
+        }
+
+        // Крепление к восточной или западной стене.
+        return new Vec3(1, 0, 0);
     }
 // ---------------------------------------------------------
 // DIRECTION BETWEEN ENDPOINTS
