@@ -952,16 +952,6 @@ public final class RopeConnectionsSavedData extends SavedData {
 
         boolean allowed = bestAlignment >= 0.8660254037844386;
 
-        System.out.println(
-                "[ROPE PULLEY CHECK]"
-                        + " pos=" + pulleyEndpoint.storagePos()
-                        + " facing=" + state.getValue(PulleyBlock.FACING)
-                        + " rotation=" + state.getValue(PulleyBlock.ROTATION)
-                        + " ropeAlignment=" + ropeAlignment
-                        + " verticalAlignment=" + verticalAlignment
-                        + " allowed=" + allowed
-        );
-
         return allowed;
     }
 
