@@ -13,6 +13,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.stats.Stats;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -236,7 +237,59 @@ public class HelmRopeItem extends Item {
 
         return InteractionResult.SUCCESS;
     }
+    @Override
+    public void inventoryTick(
+            ItemStack stack,
+            Level level,
+            Entity entity,
+            int slotId,
+            boolean isSelected
+    ) {
+        super.inventoryTick(
+                stack,
+                level,
+                entity,
+                slotId,
+                isSelected
+        );
 
+        // Изменяем состояние только на сервере.
+        if (level.isClientSide) {
+            return;
+        }
+
+        if (!(entity instanceof Player player)) {
+            return;
+        }
+
+        // Канат всё ещё находится в выбранном слоте.
+        if (isSelected) {
+            return;
+        }
+
+        CompoundTag root = readCustomData(stack);
+
+        // У этого предмета нет выбранной первой точки.
+        if (!root.contains(PENDING_KEY, Tag.TAG_COMPOUND)) {
+            return;
+        }
+
+        // Игрок переключился на другой слот.
+        clearPending(stack);
+
+        player.displayClientMessage(
+                Component.literal(
+                        "Выбор первой точки крепления отменён: выбран другой слот."
+                ),
+                true
+        );
+
+        System.out.println(
+                "[ROPE] Pending endpoint cancelled"
+                        + " player=" + player.getName().getString()
+                        + " slot=" + slotId
+        );
+    }
     private static CompoundTag readCustomData(ItemStack stack) {
         return stack.getOrDefault(
                 DataComponents.CUSTOM_DATA,

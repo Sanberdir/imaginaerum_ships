@@ -8,6 +8,7 @@ import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.plot.S
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.plot.ShipPlotManager;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
@@ -604,16 +605,65 @@ public final class RopeConnectionsSavedData extends SavedData {
             return false;
         }
 
-        if (!isRopeAnchor(level.getBlockState(first))
-                || !isRopeAnchor(level.getBlockState(second))) {
-            return false;
-        }
-
         RopeSyncPayload.Endpoint firstEndpoint =
                 createEndpoint(level, first);
 
         RopeSyncPayload.Endpoint secondEndpoint =
                 createEndpoint(level, second);
+
+        BlockState firstState = getEndpointState(
+                level,
+                firstEndpoint
+        );
+
+        BlockState secondState = getEndpointState(
+                level,
+                secondEndpoint
+        );
+
+        if (!isRopeAnchor(firstState)
+                || !isRopeAnchor(secondState)) {
+            return false;
+        }
+
+        // -----------------------------------------------------
+        // ПРОВЕРКА НАПРАВЛЕНИЯ ШКИВА
+        // -----------------------------------------------------
+
+        if (!isPulleyConnectionAllowed(
+                level,
+                firstEndpoint,
+                secondEndpoint
+        )) {
+            return false;
+        }
+
+        if (!isPulleyConnectionAllowed(
+                level,
+                secondEndpoint,
+                firstEndpoint
+        )) {
+            return false;
+        }
+
+        // -----------------------------------------------------
+        // ПРОВЕРКА ДЛИНЫ
+        // -----------------------------------------------------
+
+        double distance = distanceBetween(
+                level,
+                firstEndpoint,
+                secondEndpoint
+        );
+
+        if (!Double.isFinite(distance)
+                || distance > MAX_TAUT_LENGTH) {
+            return false;
+        }
+
+        // -----------------------------------------------------
+        // СОЗДАНИЕ СОЕДИНЕНИЯ
+        // -----------------------------------------------------
 
         UUID id = UUID.randomUUID();
 
@@ -622,17 +672,7 @@ public final class RopeConnectionsSavedData extends SavedData {
                         firstEndpoint,
                         secondEndpoint
                 );
-        // Новое соединение всегда натянуто.
-// Поэтому расстояние не может превышать 6 блоков.
-        double distance = distanceBetween(
-                level,
-                firstEndpoint,
-                secondEndpoint
-        );
 
-        if (distance > MAX_TAUT_LENGTH) {
-            return false;
-        }
         links.put(id, link);
 
         endpointToLink.put(first, id);
@@ -642,9 +682,17 @@ public final class RopeConnectionsSavedData extends SavedData {
         setRopeFlag(level, second, true);
 
         setDirty();
+
         RopeCollisionManager.invalidate(level);
-        // Сразу отправляем новое соединение всем игрокам.
+
         sync(level);
+
+        System.out.println(
+                "[ROPE] Connection created"
+                        + " first=" + first
+                        + " second=" + second
+                        + " distance=" + distance
+        );
 
         return true;
     }
@@ -799,6 +847,190 @@ public final class RopeConnectionsSavedData extends SavedData {
         sync(level);
 
         return true;
+    }
+    // ---------------------------------------------------------
+// ENDPOINT STATE
+// ---------------------------------------------------------
+
+    private static BlockState getEndpointState(
+            ServerLevel level,
+            RopeSyncPayload.Endpoint endpoint
+    ) {
+        if (endpoint.shipUuid() == null) {
+            return level.getBlockState(endpoint.storagePos());
+        }
+
+        ShipEntity ship = findEndpointShip(level, endpoint);
+
+        if (ship == null) {
+            return null;
+        }
+
+        return ship.getShipBlockState(endpoint.localPos());
+    }
+
+
+// ---------------------------------------------------------
+// FIND ENDPOINT SHIP
+// ---------------------------------------------------------
+
+    private static ShipEntity findEndpointShip(
+            ServerLevel level,
+            RopeSyncPayload.Endpoint endpoint
+    ) {
+        if (endpoint.shipUuid() == null) {
+            return null;
+        }
+
+        ShipPlot plot = ShipPlotManager.findPlot(
+                level,
+                endpoint.storagePos().getX() + 0.5,
+                endpoint.storagePos().getZ() + 0.5
+        );
+
+        if (plot == null) {
+            return null;
+        }
+
+        ShipEntity ship = plot.getShip();
+
+        if (ship == null
+                || ship.isRemoved()
+                || ship.getPlot() != plot
+                || !ship.getUUID().equals(endpoint.shipUuid())) {
+            return null;
+        }
+
+        return ship;
+    }
+
+    private static boolean isPulleyConnectionAllowed(
+            ServerLevel level,
+            RopeSyncPayload.Endpoint pulleyEndpoint,
+            RopeSyncPayload.Endpoint otherEndpoint
+    ) {
+        BlockState state = getEndpointState(
+                level,
+                pulleyEndpoint
+        );
+
+        if (state == null) {
+            return false;
+        }
+
+        if (!(state.getBlock() instanceof PulleyBlock)) {
+            return true;
+        }
+
+        Vec3 direction = getDirectionBetweenEndpoints(
+                level,
+                pulleyEndpoint,
+                otherEndpoint
+        );
+
+        if (direction == null || direction.lengthSqr() < 0.000001) {
+            return false;
+        }
+
+        direction = direction.normalize();
+
+        // Основная ось прохода каната через шкив.
+        Vec3 ropeAxis = getPulleyRopeAxis(state);
+
+        // Дополнительное направление — вверх/вниз.
+        Vec3 verticalAxis = new Vec3(0, 1, 0);
+
+        double ropeAlignment = Math.abs(direction.dot(ropeAxis));
+        double verticalAlignment = Math.abs(direction.dot(verticalAxis));
+
+        // Допускаем отклонение до 30 градусов
+        // относительно любой из двух разрешённых осей.
+        double bestAlignment = Math.max(
+                ropeAlignment,
+                verticalAlignment
+        );
+
+        boolean allowed = bestAlignment >= 0.8660254037844386;
+
+        System.out.println(
+                "[ROPE PULLEY CHECK]"
+                        + " pos=" + pulleyEndpoint.storagePos()
+                        + " facing=" + state.getValue(PulleyBlock.FACING)
+                        + " rotation=" + state.getValue(PulleyBlock.ROTATION)
+                        + " ropeAlignment=" + ropeAlignment
+                        + " verticalAlignment=" + verticalAlignment
+                        + " allowed=" + allowed
+        );
+
+        return allowed;
+    }
+
+    private static Vec3 getPulleyRopeAxis(BlockState state) {
+        Direction facing = state.getValue(PulleyBlock.FACING);
+
+        // Горизонтальная поверхность установки:
+        // направление зависит от ROTATION.
+        if (facing.getAxis() == Direction.Axis.Y) {
+
+            int rotation = state.getValue(PulleyBlock.ROTATION);
+
+            // ROTATION 1 и 3 — проход вдоль X.
+            if ((rotation & 1) == 0) {
+                return new Vec3(0, 0, 1);
+            }
+
+            return new Vec3(1, 0, 0);
+        }
+
+        // Вертикальная поверхность установки:
+        // после поворота модели проход каната вертикальный.
+        return new Vec3(0, 1, 0);
+    }
+// ---------------------------------------------------------
+// DIRECTION BETWEEN ENDPOINTS
+// ---------------------------------------------------------
+
+    private static Vec3 getDirectionBetweenEndpoints(
+            ServerLevel level,
+            RopeSyncPayload.Endpoint first,
+            RopeSyncPayload.Endpoint second
+    ) {
+        // Оба якоря находятся на одном корабле.
+        // Используем локальные координаты.
+        if (first.shipUuid() != null
+                && first.shipUuid().equals(second.shipUuid())) {
+
+            return Vec3.atCenterOf(second.localPos())
+                    .subtract(
+                            Vec3.atCenterOf(first.localPos())
+                    );
+        }
+
+        Vec3 firstWorld = resolveWorldPosition(level, first);
+        Vec3 secondWorld = resolveWorldPosition(level, second);
+
+        if (firstWorld == null || secondWorld == null) {
+            return null;
+        }
+
+        // Если первый якорь находится на корабле,
+        // переводим направление в его локальные координаты.
+        if (first.shipUuid() != null) {
+
+            ShipEntity ship = findEndpointShip(level, first);
+
+            if (ship == null) {
+                return null;
+            }
+
+            return ship.worldToLocal(secondWorld)
+                    .subtract(
+                            ship.worldToLocal(firstWorld)
+                    );
+        }
+
+        // Обычный мировой якорь.
+        return secondWorld.subtract(firstWorld);
     }
     private static double distanceBetween(
             ServerLevel level,

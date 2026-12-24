@@ -94,21 +94,21 @@
 
     "facing=north,rope=true": {
       "model": "imaginaerum_ships:block/rope_attached_pulley",
-      "x": 270
+      "x": 90
     },
     "facing=south,rope=true": {
       "model": "imaginaerum_ships:block/rope_attached_pulley",
-      "x": 270,
+      "x": 90,
       "y": 180
     },
     "facing=east,rope=true": {
       "model": "imaginaerum_ships:block/rope_attached_pulley",
-      "x": 270,
+      "x": 90,
       "y": 90
     },
     "facing=west,rope=true": {
       "model": "imaginaerum_ships:block/rope_attached_pulley",
-      "x": 270,
+      "x": 90,
       "y": 270
     }
   }
