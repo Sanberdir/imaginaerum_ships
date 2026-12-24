@@ -2,6 +2,7 @@ package imaginaerum_ships.common.init.item.custom;
 
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.custom.KxentBlock;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.custom.MastBlock;
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.custom.PulleyBlock;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.rope.RopeConnectionsSavedData;
 
 import net.minecraft.core.BlockPos;
@@ -28,10 +29,10 @@ public class HelmRopeItem extends Item {
     public HelmRopeItem(Properties properties) {
         super(properties);
     }
-
     private static boolean isRopeAnchor(BlockState state) {
         return state.getBlock() instanceof KxentBlock
-                || state.getBlock() instanceof MastBlock;
+                || state.getBlock() instanceof MastBlock
+                || state.getBlock() instanceof PulleyBlock;
     }
 
     private static boolean hasRope(BlockState state) {
@@ -41,6 +42,10 @@ public class HelmRopeItem extends Item {
 
         if (state.getBlock() instanceof MastBlock) {
             return state.getValue(MastBlock.ROPE);
+        }
+
+        if (state.getBlock() instanceof PulleyBlock) {
+            return state.getValue(PulleyBlock.ROPE);
         }
 
         return false;

@@ -2,6 +2,7 @@ package imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.rope;
 
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.custom.KxentBlock;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.custom.MastBlock;
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.custom.PulleyBlock;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.ShipEntity;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.breaking.ShipPicker;
 
@@ -18,8 +19,7 @@ public final class RopeTensionHandler {
     private RopeTensionHandler() {}
 
     private static boolean isRopeAnchor(BlockState state) {
-        return state.getBlock() instanceof KxentBlock
-                || state.getBlock() instanceof MastBlock;
+        return RopeAnchorSupport.isAnchor(state);
     }
 
     public static void handle(

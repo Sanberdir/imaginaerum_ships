@@ -1,0 +1,65 @@
+{
+	"format_version": "26.3",
+	"credit": "Made with Blockbench",
+	"textures": {
+		"79": "imaginaerum_ships:block/pulley_side",
+		"80": "imaginaerum_ships:block/pulley_core",
+		"particle": "imaginaerum_ships:block/pulley_side"
+	},
+	"elements": [
+		{
+			"from": [5.5, 2, 6.5],
+			"to": [10.5, 5, 9.5],
+			"rotation": {"angle": 0, "axis": "y", "origin": [8, 3.5, 8]},
+			"faces": {
+				"north": {"uv": [0, 0, 5, 3], "texture": "#80"},
+				"east": {"uv": [0, 8, 3, 11], "texture": "#missing"},
+				"south": {"uv": [0, 0, 5, 3], "texture": "#80"},
+				"west": {"uv": [0, 8, 3, 11], "texture": "#missing"},
+				"up": {"uv": [0, 3, 3, 8], "rotation": 270, "texture": "#80"},
+				"down": {"uv": [0, 3, 3, 8], "rotation": 90, "texture": "#80"}
+			}
+		},
+		{
+			"from": [3.5, 0, 4.5],
+			"to": [5.5, 7, 11.5],
+			"rotation": {"angle": 0, "axis": "y", "origin": [8, 3.5, 8]},
+			"faces": {
+				"north": {"uv": [0, 7, 2, 14], "texture": "#79"},
+				"east": {"uv": [0, 0, 7, 7], "texture": "#79"},
+				"south": {"uv": [0, 7, 2, 14], "texture": "#79"},
+				"west": {"uv": [0, 0, 7, 7], "texture": "#79"},
+				"up": {"uv": [0, 14, 7, 16], "rotation": 270, "texture": "#79"},
+				"down": {"uv": [0, 14, 7, 16], "rotation": 90, "texture": "#79"}
+			}
+		},
+		{
+			"from": [10.5, 0, 4.5],
+			"to": [12.5, 7, 11.5],
+			"rotation": {"angle": 0, "axis": "y", "origin": [8, 3.5, 8]},
+			"faces": {
+				"north": {"uv": [0, 7, 2, 14], "texture": "#79"},
+				"east": {"uv": [0, 0, 7, 7], "texture": "#79"},
+				"south": {"uv": [0, 7, 2, 14], "texture": "#79"},
+				"west": {"uv": [0, 0, 7, 7], "texture": "#79"},
+				"up": {"uv": [0, 14, 7, 16], "rotation": 270, "texture": "#79"},
+				"down": {"uv": [0, 14, 7, 16], "rotation": 90, "texture": "#79"}
+			}
+		}
+	],
+	"display": {
+		"gui": {
+			"rotation": [40.25, 0, 0],
+			"translation": [0, 3.75, 0]
+		}
+	},
+	"groups": [
+		{
+			"name": "pulley",
+			"origin": [8, 8, 8],
+			"scope": 0,
+			"color": 0,
+			"children": [0, 1, 2]
+		}
+	]
+}

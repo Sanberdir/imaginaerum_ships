@@ -1,0 +1,115 @@
+{
+  "variants": {
+    "facing=up,rotation=0,rope=false": {
+      "model": "imaginaerum_ships:block/attached_pulley"
+    },
+    "facing=up,rotation=1,rope=false": {
+      "model": "imaginaerum_ships:block/attached_pulley",
+      "y": 90
+    },
+    "facing=up,rotation=2,rope=false": {
+      "model": "imaginaerum_ships:block/attached_pulley",
+      "y": 180
+    },
+    "facing=up,rotation=3,rope=false": {
+      "model": "imaginaerum_ships:block/attached_pulley",
+      "y": 270
+    },
+
+    "facing=up,rotation=0,rope=true": {
+      "model": "imaginaerum_ships:block/rope_attached_pulley"
+    },
+    "facing=up,rotation=1,rope=true": {
+      "model": "imaginaerum_ships:block/rope_attached_pulley",
+      "y": 90
+    },
+    "facing=up,rotation=2,rope=true": {
+      "model": "imaginaerum_ships:block/rope_attached_pulley",
+      "y": 180
+    },
+    "facing=up,rotation=3,rope=true": {
+      "model": "imaginaerum_ships:block/rope_attached_pulley",
+      "y": 270
+    },
+
+    "facing=down,rotation=0,rope=false": {
+      "model": "imaginaerum_ships:block/attached_pulley",
+      "x": 180
+    },
+    "facing=down,rotation=1,rope=false": {
+      "model": "imaginaerum_ships:block/attached_pulley",
+      "x": 180,
+      "y": 90
+    },
+    "facing=down,rotation=2,rope=false": {
+      "model": "imaginaerum_ships:block/attached_pulley",
+      "x": 180,
+      "y": 180
+    },
+    "facing=down,rotation=3,rope=false": {
+      "model": "imaginaerum_ships:block/attached_pulley",
+      "x": 180,
+      "y": 270
+    },
+
+    "facing=down,rotation=0,rope=true": {
+      "model": "imaginaerum_ships:block/rope_attached_pulley",
+      "x": 180
+    },
+    "facing=down,rotation=1,rope=true": {
+      "model": "imaginaerum_ships:block/rope_attached_pulley",
+      "x": 180,
+      "y": 90
+    },
+    "facing=down,rotation=2,rope=true": {
+      "model": "imaginaerum_ships:block/rope_attached_pulley",
+      "x": 180,
+      "y": 180
+    },
+    "facing=down,rotation=3,rope=true": {
+      "model": "imaginaerum_ships:block/rope_attached_pulley",
+      "x": 180,
+      "y": 270
+    },
+
+    "facing=north,rope=false": {
+      "model": "imaginaerum_ships:block/attached_pulley",
+      "x": 90
+    },
+    "facing=south,rope=false": {
+      "model": "imaginaerum_ships:block/attached_pulley",
+      "x": 90,
+      "y": 180
+    },
+    "facing=east,rope=false": {
+      "model": "imaginaerum_ships:block/attached_pulley",
+      "x": 90,
+      "y": 90
+    },
+    "facing=west,rope=false": {
+      "model": "imaginaerum_ships:block/attached_pulley",
+      "x": 90,
+      "y": 270
+    },
+
+    "facing=north,rope=true": {
+      "model": "imaginaerum_ships:block/rope_attached_pulley",
+      "x": 270
+    },
+    "facing=south,rope=true": {
+      "model": "imaginaerum_ships:block/rope_attached_pulley",
+      "x": 270,
+      "y": 180
+    },
+    "facing=east,rope=true": {
+      "model": "imaginaerum_ships:block/rope_attached_pulley",
+      "x": 270,
+      "y": 90
+    },
+    "facing=west,rope=true": {
+      "model": "imaginaerum_ships:block/rope_attached_pulley",
+      "x": 270,
+      "y": 270
+    }
+  }
+}

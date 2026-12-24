@@ -39,8 +39,7 @@ public final class RopeShearsHandler {
     private RopeShearsHandler() {}
 
     private static boolean isRopeAnchor(BlockState state) {
-        return state.getBlock() instanceof KxentBlock
-                || state.getBlock() instanceof MastBlock;
+        return RopeAnchorSupport.isAnchor(state);
     }
     private static boolean isConnected(
             MastTarget target,
@@ -317,9 +316,10 @@ public final class RopeShearsHandler {
                 return;
             }
 
+            BlockPos storagePos = ship.getPlot().toPlot(localPos);
+
             // -------------------------------------------------
             // SHIFT + ЛКМ — УДАЛЕНИЕ СОЕДИНЕНИЯ
-            // Одинаково для KxentBlock и MastBlock.
             // -------------------------------------------------
 
             if (shift) {
@@ -330,6 +330,39 @@ public final class RopeShearsHandler {
                         localPos
                 );
 
+                // Вторая попытка — по найденной координате
+                // конечной точки в ShipPlot.
+                if (!removed) {
+
+                    BlockPos endpointStoragePos =
+                            connections.findShipEndpointStoragePos(
+                                    ship,
+                                    localPos
+                            );
+
+                    if (endpointStoragePos != null) {
+
+                        connections.removeConnection(
+                                level,
+                                endpointStoragePos
+                        );
+
+                        removed = true;
+                    }
+                }
+
+                // Последняя попытка — по координате якоря
+                // в хранилище корабля.
+                if (!removed && connections.isConnected(storagePos)) {
+
+                    connections.removeConnection(
+                            level,
+                            storagePos
+                    );
+
+                    removed = true;
+                }
+
                 if (removed) {
 
                     cancelLeftClick(event);
@@ -339,7 +372,20 @@ public final class RopeShearsHandler {
                     System.out.println(
                             "[ROPE SHIP] Removed connection"
                                     + " ship=" + ship.getUUID()
-                                    + " pos=" + localPos
+                                    + " block=" + state.getBlock()
+                                    + " localPos=" + localPos
+                                    + " storagePos=" + storagePos
+                    );
+
+                } else {
+
+                    System.out.println(
+                            "[ROPE SHIP] FAILED to remove connection"
+                                    + " ship=" + ship.getUUID()
+                                    + " block=" + state.getBlock()
+                                    + " localPos=" + localPos
+                                    + " storagePos=" + storagePos
+                                    + " connected=" + connections.isConnected(storagePos)
                     );
                 }
 
@@ -427,9 +473,16 @@ public final class RopeShearsHandler {
 
         cancelLeftClick(event);
 
-        connections.removeConnection(level, pos);
+        connections.removeConnection(
+                level,
+                pos
+        );
 
         giveRope(player);
+
+        System.out.println(
+                "[ROPE WORLD] Removed connection at " + pos
+        );
     }
 
     // =====================================================

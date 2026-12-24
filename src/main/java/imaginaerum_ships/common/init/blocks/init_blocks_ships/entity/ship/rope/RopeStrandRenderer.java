@@ -8,6 +8,7 @@ import imaginaerum_ships.ImaginaerumShips;
 
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.custom.KxentBlock;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.custom.MastBlock;
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.custom.PulleyBlock;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.ShipBlockGetter;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.ShipEntity;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.hanging.ShipHangingTransform;
@@ -188,14 +189,10 @@ public final class RopeStrandRenderer {
             ShipEntity ropeShip =
                     findSharedShip(level, link);
 
-            BlockGetter collisionBlocks = null;
+            // -------------------------------------------------
+            // ПОВТОРНАЯ ПРОВЕРКА СОСТОЯНИЙ ЯКОРЕЙ
+            // -------------------------------------------------
 
-            // Кривая корабельного каната строится
-            // в локальных координатах.
-            // Мировой канат — непосредственно в мировых.
-
-            Vec3 curveStart = start;
-            Vec3 curveEnd = end;
             BlockState firstState = resolveEndpointState(
                     level,
                     link.first()
@@ -206,7 +203,22 @@ public final class RopeStrandRenderer {
                     link.second()
             );
 
-            Vec3 sagDirection;
+            // Соединение могло устареть:
+            // блок якоря удалён или заменён.
+            if (!isRopeAnchor(firstState)
+                    || !isRopeAnchor(secondState)) {
+                continue;
+            }
+
+            BlockGetter collisionBlocks = null;
+
+            Vec3 curveStart = start;
+            Vec3 curveEnd = end;
+
+            // -------------------------------------------------
+            // КОРАБЕЛЬНЫЙ КАНАТ
+            // -------------------------------------------------
+
             if (ropeShip != null && ropeShip.getPlot() != null) {
 
                 firstState = ropeShip.getShipBlockState(
@@ -217,42 +229,66 @@ public final class RopeStrandRenderer {
                         link.second().localPos()
                 );
 
-                if (isRopeAnchor(firstState)
-                        && isRopeAnchor(secondState)) {
-
-                    Vec3 firstLocal = Vec3.atCenterOf(
-                            link.first().localPos()
-                    );
-
-                    Vec3 secondLocal = Vec3.atCenterOf(
-                            link.second().localPos()
-                    );
-
-                    Vec3 direction = secondLocal.subtract(firstLocal);
-
-                    curveStart = firstLocal.add(
-                            getAttachmentOffset(firstState, direction)
-                    );
-
-                    curveEnd = secondLocal.add(
-                            getAttachmentOffset(secondState, direction.scale(-1.0))
-                    );
-
-                    collisionBlocks = new ShipBlockGetter(ropeShip);
+                // Повторно проверяем блоки именно в локальном
+                // хранилище корабля.
+                if (!isRopeAnchor(firstState)
+                        || !isRopeAnchor(secondState)) {
+                    continue;
                 }
 
-            } else if (bothWorld) {
+                Vec3 firstLocal = Vec3.atCenterOf(
+                        link.first().localPos()
+                );
 
+                Vec3 secondLocal = Vec3.atCenterOf(
+                        link.second().localPos()
+                );
+
+                Vec3 direction = secondLocal.subtract(firstLocal);
+
+                curveStart = firstLocal.add(
+                        getAttachmentOffset(firstState, direction)
+                );
+
+                curveEnd = secondLocal.add(
+                        getAttachmentOffset(
+                                secondState,
+                                direction.scale(-1.0)
+                        )
+                );
+
+                collisionBlocks = new ShipBlockGetter(ropeShip);
+            }
+
+            // -------------------------------------------------
+            // КАНАТ В ОБЫЧНОМ МИРЕ
+            // -------------------------------------------------
+
+            else if (bothWorld) {
                 collisionBlocks = level;
             }
-            sagDirection = getSagDirection(
+
+            // -------------------------------------------------
+            // SAG DIRECTION
+            // -------------------------------------------------
+
+            Vec3 sagDirection = getSagDirection(
                     curveStart,
                     curveEnd,
                     firstState,
                     secondState
             );
+
+            // -------------------------------------------------
+            // LIGHT
+            // -------------------------------------------------
+
             ShipEntity lightShip =
                     resolveLightShip(level, link);
+
+            // -------------------------------------------------
+            // RENDER
+            // -------------------------------------------------
 
             RopeMeshRenderer.render(
                     level,
@@ -470,7 +506,10 @@ public final class RopeStrandRenderer {
             BlockState state,
             Vec3 direction
     ) {
-        // Кнехт: сохраняем прежнее поведение.
+        // =====================================================
+        // КНЕХТ
+        // =====================================================
+
         if (state.getBlock() instanceof KxentBlock) {
 
             Direction facing = state.getValue(KxentBlock.FACING);
@@ -482,7 +521,29 @@ public final class RopeStrandRenderer {
             ).scale(0.025);
         }
 
-        // Мачта: середина боковой грани.
+        // =====================================================
+        // ШКИВ
+        // =====================================================
+
+        if (state.getBlock() instanceof PulleyBlock) {
+
+            Direction facing = state.getValue(PulleyBlock.FACING);
+
+            // Центр ролика находится на 3.5 пикселя
+            // в сторону от основания блока.
+            // FACING указывает от опоры, поэтому смещаемся против него.
+
+            return new Vec3(
+                    -facing.getStepX(),
+                    -facing.getStepY(),
+                    -facing.getStepZ()
+            ).scale(3.5 / 16.0);
+        }
+
+        // =====================================================
+        // МАЧТА
+        // =====================================================
+
         if (state.getBlock() instanceof MastBlock) {
 
             Direction.Axis axis =
@@ -497,28 +558,52 @@ public final class RopeStrandRenderer {
                 // Мачта вдоль X: боковые грани по Y или Z.
                 case X -> {
                     if (Math.abs(y) >= Math.abs(z)) {
-                        yield new Vec3(0, y >= 0 ? 0.25 : -0.25, 0);
+                        yield new Vec3(
+                                0,
+                                y >= 0 ? 0.25 : -0.25,
+                                0
+                        );
                     }
 
-                    yield new Vec3(0, 0, z >= 0 ? 0.25 : -0.25);
+                    yield new Vec3(
+                            0,
+                            0,
+                            z >= 0 ? 0.25 : -0.25
+                    );
                 }
 
                 // Вертикальная мачта: боковые грани по X или Z.
                 case Y -> {
                     if (Math.abs(x) >= Math.abs(z)) {
-                        yield new Vec3(x >= 0 ? 0.25 : -0.25, 0, 0);
+                        yield new Vec3(
+                                x >= 0 ? 0.25 : -0.25,
+                                0,
+                                0
+                        );
                     }
 
-                    yield new Vec3(0, 0, z >= 0 ? 0.25 : -0.25);
+                    yield new Vec3(
+                            0,
+                            0,
+                            z >= 0 ? 0.25 : -0.25
+                    );
                 }
 
                 // Мачта вдоль Z: боковые грани по X или Y.
                 case Z -> {
                     if (Math.abs(x) >= Math.abs(y)) {
-                        yield new Vec3(x >= 0 ? 0.25 : -0.25, 0, 0);
+                        yield new Vec3(
+                                x >= 0 ? 0.25 : -0.25,
+                                0,
+                                0
+                        );
                     }
 
-                    yield new Vec3(0, y >= 0 ? 0.25 : -0.25, 0);
+                    yield new Vec3(
+                            0,
+                            y >= 0 ? 0.25 : -0.25,
+                            0
+                    );
                 }
             };
         }
@@ -526,9 +611,11 @@ public final class RopeStrandRenderer {
         return Vec3.ZERO;
     }
     private static boolean isRopeAnchor(BlockState state) {
-        return state != null
-                && (state.getBlock() instanceof KxentBlock
-                || state.getBlock() instanceof MastBlock);
+        if (state == null) {
+            return false;
+        }
+
+        return RopeAnchorSupport.isAnchor(state);
     }
     private static BlockState resolveEndpointState(
             ClientLevel level,
@@ -625,6 +712,10 @@ public final class RopeStrandRenderer {
             return null;
         }
 
+        // =====================================================
+        // КНЕХТ
+        // =====================================================
+
         if (state.getBlock() instanceof KxentBlock) {
 
             Direction facing = state.getValue(KxentBlock.FACING);
@@ -639,6 +730,29 @@ public final class RopeStrandRenderer {
                     facing.getStepZ()
             ).normalize();
         }
+
+        // =====================================================
+        // ШКИВ
+        // =====================================================
+
+        if (state.getBlock() instanceof PulleyBlock) {
+
+            Direction facing = state.getValue(PulleyBlock.FACING);
+
+            if (facing.getAxis() == Direction.Axis.Y) {
+                return null;
+            }
+
+            return new Vec3(
+                    facing.getStepX(),
+                    facing.getStepY(),
+                    facing.getStepZ()
+            ).normalize();
+        }
+
+        // =====================================================
+        // МАЧТА
+        // =====================================================
 
         if (state.getBlock() instanceof MastBlock) {
 

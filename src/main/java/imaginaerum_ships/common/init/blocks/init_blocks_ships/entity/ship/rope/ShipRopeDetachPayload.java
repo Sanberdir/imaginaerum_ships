@@ -4,6 +4,7 @@ import imaginaerum_ships.ImaginaerumShips;
 
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.custom.KxentBlock;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.custom.MastBlock;
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.custom.PulleyBlock;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.ShipEntity;
 
 import net.minecraft.core.BlockPos;
@@ -112,9 +113,9 @@ public record ShipRopeDetachPayload(
 
         // Проверяем блок.
         var state = ship.getShipBlockState(localPos);
-
         if (!(state.getBlock() instanceof KxentBlock)
-                && !(state.getBlock() instanceof MastBlock)) {
+                && !(state.getBlock() instanceof MastBlock)
+                && !(state.getBlock() instanceof PulleyBlock)) {
             return;
         }
 
@@ -156,7 +157,14 @@ public record ShipRopeDetachPayload(
                     state.setValue(MastBlock.ROPE, false)
             );
         }
+        else if (state.getBlock() instanceof PulleyBlock
+                && state.getValue(PulleyBlock.ROPE)) {
 
+            removed = ship.setShipBlock(
+                    localPos,
+                    state.setValue(PulleyBlock.ROPE, false)
+            );
+        }
         if (!removed) {
             return;
         }

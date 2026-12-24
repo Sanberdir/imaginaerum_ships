@@ -3,6 +3,7 @@ package imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.rope;
 
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.custom.KxentBlock;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.custom.MastBlock;
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.custom.PulleyBlock;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.ShipBlockGetter;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.ShipEntity;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.ShipRegistry;
@@ -818,8 +819,7 @@ public final class RopeCollisionManager {
         );
     }
     private static boolean isRopeAnchor(BlockState state) {
-        return state.getBlock() instanceof KxentBlock
-                || state.getBlock() instanceof MastBlock;
+        return RopeAnchorSupport.isAnchor(state);
     }
     private static Vec3 resolveEndpointCenter(
             Level level,
@@ -871,7 +871,17 @@ public final class RopeCollisionManager {
                     facing.getStepZ()
             ).scale(0.10);
         }
+// Шкив — точка крепления с противоположной стороны FACING.
+        if (state.getBlock() instanceof PulleyBlock) {
 
+            Direction facing = state.getValue(PulleyBlock.FACING);
+
+            return new Vec3(
+                    -facing.getStepX(),
+                    -facing.getStepY(),
+                    -facing.getStepZ()
+            ).scale(3.5 / 16.0);
+        }
         // Мачта — крепление к середине боковой грани.
         if (state.getBlock() instanceof MastBlock) {
 
@@ -1005,13 +1015,19 @@ public final class RopeCollisionManager {
 
     private static Vec3 getWallNormal(BlockState state) {
 
-        if (state == null
-                || !(state.getBlock() instanceof KxentBlock)) {
+        if (state == null) {
             return null;
         }
 
-        Direction facing =
-                state.getValue(KxentBlock.FACING);
+        Direction facing;
+
+        if (state.getBlock() instanceof KxentBlock) {
+            facing = state.getValue(KxentBlock.FACING);
+        } else if (state.getBlock() instanceof PulleyBlock) {
+            facing = state.getValue(PulleyBlock.FACING);
+        } else {
+            return null;
+        }
 
         if (facing.getAxis() == Direction.Axis.Y) {
             return null;

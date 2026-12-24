@@ -4,6 +4,7 @@ import imaginaerum_ships.ImaginaerumShips;
 
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.custom.KxentBlock;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.custom.MastBlock;
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.custom.PulleyBlock;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.ShipBlockGetter;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.breaking.ShipBreakPayload;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.breaking.ShipPicker;
@@ -95,16 +96,11 @@ public final class ShipClientInteraction {
         if (mode == GameType.ADVENTURE) return;
 
         BlockState state = hit.ship().getShipBlockState(hit.pos());
+
         if (player.isShiftKeyDown()
                 && player.getMainHandItem().isEmpty()
-                && (state.getBlock() instanceof KxentBlock
-                || state.getBlock() instanceof MastBlock)
-                && state.getBlock() instanceof MastBlock
-                && state.getValue(MastBlock.ROPE)
-                || player.isShiftKeyDown()
-                && player.getMainHandItem().isEmpty()
-                && state.getBlock() instanceof KxentBlock
-                && state.getValue(KxentBlock.ROPE)) {
+                && isRopeAnchor(state)
+                && hasRope(state)) {
 
             resetBreak();
             return;
@@ -180,21 +176,13 @@ public final class ShipClientInteraction {
 
             BlockState state = hit.ship().getShipBlockState(hit.pos());
 
-            if (!(state.getBlock() instanceof KxentBlock)
-                    && !(state.getBlock() instanceof MastBlock)) {
+            // Все типы якорей проверяются одинаково.
+            if (!isRopeAnchor(state)) {
                 return;
             }
 
-            // Нет каната — обычное разрушение не блокируем.
-            boolean hasRope;
-
-            if (state.getBlock() instanceof KxentBlock) {
-                hasRope = state.getValue(KxentBlock.ROPE);
-            } else {
-                hasRope = state.getValue(MastBlock.ROPE);
-            }
-
-            if (!hasRope) {
+            // Проверяем соответствующее свойство ROPE.
+            if (!hasRope(state)) {
                 return;
             }
 
@@ -203,6 +191,7 @@ public final class ShipClientInteraction {
             System.out.println(
                     "[SHIP ROPE CLIENT] Sending detach:"
                             + " ship=" + hit.ship().getId()
+                            + " block=" + state.getBlock()
                             + " pos=" + hit.pos()
             );
 
@@ -272,6 +261,35 @@ public final class ShipClientInteraction {
 
         event.setSwingHand(true);
         event.setCanceled(true);
+    }
+    private static boolean isRopeAnchor(BlockState state) {
+        if (state == null) {
+            return false;
+        }
+
+        return state.getBlock() instanceof KxentBlock
+                || state.getBlock() instanceof MastBlock
+                || state.getBlock() instanceof PulleyBlock;
+    }
+
+    private static boolean hasRope(BlockState state) {
+        if (state == null) {
+            return false;
+        }
+
+        if (state.getBlock() instanceof KxentBlock) {
+            return state.getValue(KxentBlock.ROPE);
+        }
+
+        if (state.getBlock() instanceof MastBlock) {
+            return state.getValue(MastBlock.ROPE);
+        }
+
+        if (state.getBlock() instanceof PulleyBlock) {
+            return state.getValue(PulleyBlock.ROPE);
+        }
+
+        return false;
     }
     /** Аналог Minecraft.pickBlock() для блока корабля. */
     private static void pickShipBlock(ShipPicker.Hit hit) {
