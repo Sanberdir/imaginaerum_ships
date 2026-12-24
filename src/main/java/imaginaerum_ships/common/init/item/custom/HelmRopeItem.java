@@ -93,8 +93,10 @@ public class HelmRopeItem extends Item {
 
         if (!root.contains(PENDING_KEY, Tag.TAG_COMPOUND)) {
 
-            if (hasRope(clickedState)
-                    || connections.isConnected(clickedPos)) {
+            if (!connections.canAcceptConnection(
+                    serverLevel,
+                    clickedPos
+            )) {
 
                 player.displayClientMessage(
                         Component.literal("Эта точка крепления уже соединена."),
@@ -176,8 +178,10 @@ public class HelmRopeItem extends Item {
         BlockState firstState = serverLevel.getBlockState(firstPos);
 
         if (!isRopeAnchor(firstState)
-                || hasRope(firstState)
-                || connections.isConnected(firstPos)) {
+                || !connections.canAcceptConnection(
+                serverLevel,
+                firstPos
+        )) {
 
             clearPending(stack);
 
@@ -191,8 +195,10 @@ public class HelmRopeItem extends Item {
             return InteractionResult.FAIL;
         }
 
-        if (hasRope(clickedState)
-                || connections.isConnected(clickedPos)) {
+        if (!connections.canAcceptConnection(
+                serverLevel,
+                clickedPos
+        )) {
 
             player.displayClientMessage(
                     Component.literal("Вторая точка крепления уже соединена."),

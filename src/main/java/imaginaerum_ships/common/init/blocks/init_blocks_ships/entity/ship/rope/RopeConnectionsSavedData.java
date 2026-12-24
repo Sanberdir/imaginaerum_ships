@@ -39,7 +39,8 @@ public final class RopeConnectionsSavedData extends SavedData {
     private final Map<UUID, RopeSyncPayload.Link> links =
             new LinkedHashMap<>();
 
-    private final Map<BlockPos, UUID> endpointToLink =
+
+    private final Map<BlockPos, LinkedHashSet<UUID>> endpointToLinks =
             new HashMap<>();
 
     private RopeConnectionsSavedData() {}
@@ -109,11 +110,6 @@ public final class RopeConnectionsSavedData extends SavedData {
                 continue;
             }
 
-            if (data.endpointToLink.containsKey(first.storagePos())
-                    || data.endpointToLink.containsKey(second.storagePos())) {
-                continue;
-            }
-
             // Читаем новое значение float или старое boolean.
             float slack;
 
@@ -139,8 +135,8 @@ public final class RopeConnectionsSavedData extends SavedData {
 
             data.links.put(id, link);
 
-            data.endpointToLink.put(first.storagePos(), id);
-            data.endpointToLink.put(second.storagePos(), id);
+            data.indexEndpoint(first.storagePos(), id);
+            data.indexEndpoint(second.storagePos(), id);
         }
 
         return data;
@@ -357,8 +353,95 @@ public final class RopeConnectionsSavedData extends SavedData {
     // CONNECTIONS
     // ---------------------------------------------------------
 
+    private void indexEndpoint(BlockPos pos, UUID id) {
+        endpointToLinks.computeIfAbsent(
+                pos,
+                ignored -> new LinkedHashSet<>()
+        ).add(id);
+    }
+
+    private void unindexEndpoint(BlockPos pos, UUID id) {
+        LinkedHashSet<UUID> ids = endpointToLinks.get(pos);
+
+        if (ids == null) {
+            return;
+        }
+
+        ids.remove(id);
+
+        if (ids.isEmpty()) {
+            endpointToLinks.remove(pos);
+        }
+    }
+
+    private UUID getFirstConnectionId(BlockPos pos) {
+        LinkedHashSet<UUID> ids = endpointToLinks.get(pos);
+
+        if (ids == null) {
+            return null;
+        }
+
+        for (UUID id : ids) {
+            if (links.containsKey(id)) {
+                return id;
+            }
+        }
+
+        return null;
+    }
+
+    public int getConnectionCount(BlockPos pos) {
+        LinkedHashSet<UUID> ids = endpointToLinks.get(pos);
+
+        if (ids == null) {
+            return 0;
+        }
+
+        int count = 0;
+
+        for (UUID id : ids) {
+            if (links.containsKey(id)) {
+                count++;
+            }
+        }
+
+        return count;
+    }
+
     public boolean isConnected(BlockPos pos) {
-        return endpointToLink.containsKey(pos);
+        return getConnectionCount(pos) > 0;
+    }
+
+    /**
+     * Проверяет, может ли якорь принять ещё один канат.
+     */
+    public boolean canAcceptConnection(
+            ServerLevel level,
+            BlockPos pos
+    ) {
+        RopeSyncPayload.Endpoint endpoint =
+                createEndpoint(level, pos.immutable());
+
+        BlockState state = getEndpointState(level, endpoint);
+
+        return canAcceptConnection(endpoint, state);
+    }
+
+    private boolean canAcceptConnection(
+            RopeSyncPayload.Endpoint endpoint,
+            BlockState state
+    ) {
+        if (!isRopeAnchor(state)) {
+            return false;
+        }
+
+        // Шкив может принимать неограниченное количество канатов.
+        if (state.getBlock() instanceof PulleyBlock) {
+            return true;
+        }
+
+        // Кнехт и мачта — только одно соединение.
+        return getConnectionCount(endpoint.storagePos()) == 0;
     }
     public boolean removeShipConnection(
             ServerLevel level,
@@ -377,31 +460,53 @@ public final class RopeConnectionsSavedData extends SavedData {
                 ship.getPlot().toPlot(localPos).immutable();
 
         // -----------------------------------------------------
-        // 1. ОСНОВНОЙ ПОИСК ПО ИНДЕКСУ КОНЕЧНЫХ ТОЧЕК
+        // 1. ПОИСК ПО ИНДЕКСУ КОНЕЧНЫХ ТОЧЕК
         // -----------------------------------------------------
 
-        UUID connectionId = endpointToLink.get(expectedStoragePos);
+        LinkedHashSet<UUID> indexedIds =
+                endpointToLinks.get(expectedStoragePos);
 
-        if (connectionId != null && links.containsKey(connectionId)) {
+        if (indexedIds != null) {
 
-            System.out.println(
-                    "[ROPE REMOVE SHIP] Found through endpoint index"
-                            + " ship=" + shipUuid
-                            + " local=" + localPos
-                            + " storage=" + expectedStoragePos
-                            + " id=" + connectionId
-            );
+            for (UUID id : new ArrayList<>(indexedIds)) {
 
-            return removeConnectionById(level, connectionId);
-        }
+                RopeSyncPayload.Link link = links.get(id);
 
-        // Удаляем устаревшую запись индекса, если она есть.
-        if (connectionId != null) {
-            endpointToLink.remove(expectedStoragePos, connectionId);
+                if (link == null) {
+                    continue;
+                }
+
+                boolean matches =
+                        matchesShipEndpointForRemoval(
+                                link.first(),
+                                shipUuid,
+                                localPos,
+                                expectedStoragePos
+                        )
+                                || matchesShipEndpointForRemoval(
+                                link.second(),
+                                shipUuid,
+                                localPos,
+                                expectedStoragePos
+                        );
+
+                if (matches) {
+
+                    System.out.println(
+                            "[ROPE REMOVE SHIP] Found through endpoint index"
+                                    + " ship=" + shipUuid
+                                    + " local=" + localPos
+                                    + " storage=" + expectedStoragePos
+                                    + " id=" + id
+                    );
+
+                    return removeConnectionById(level, id);
+                }
+            }
         }
 
         // -----------------------------------------------------
-        // 2. РЕЗЕРВНЫЙ ПОИСК ПО ДАННЫМ ENDPOINT
+        // 2. РЕЗЕРВНЫЙ ПОИСК ПО ВСЕМ СОЕДИНЕНИЯМ
         // -----------------------------------------------------
 
         for (Map.Entry<UUID, RopeSyncPayload.Link> entry
@@ -425,15 +530,8 @@ public final class RopeConnectionsSavedData extends SavedData {
 
             if (matchesFirst || matchesSecond) {
 
-                connectionId = entry.getKey();
+                UUID connectionId = entry.getKey();
 
-                System.out.println(
-                        "[ROPE REMOVE SHIP] Found through endpoint scan"
-                                + " ship=" + shipUuid
-                                + " local=" + localPos
-                                + " storage=" + expectedStoragePos
-                                + " id=" + connectionId
-                );
 
                 return removeConnectionById(level, connectionId);
             }
@@ -442,15 +540,6 @@ public final class RopeConnectionsSavedData extends SavedData {
         // -----------------------------------------------------
         // 3. СОЕДИНЕНИЕ НЕ НАЙДЕНО
         // -----------------------------------------------------
-
-        System.out.println(
-                "[ROPE REMOVE SHIP] CONNECTION NOT FOUND"
-                        + " ship=" + shipUuid
-                        + " local=" + localPos
-                        + " storage=" + expectedStoragePos
-                        + " indexContains="
-                        + endpointToLink.containsKey(expectedStoragePos)
-        );
 
         return false;
     }
@@ -477,20 +566,21 @@ public final class RopeConnectionsSavedData extends SavedData {
             return false;
         }
 
-        endpointToLink.remove(link.first().storagePos(), id);
-        endpointToLink.remove(link.second().storagePos(), id);
+        BlockPos firstPos = link.first().storagePos();
+        BlockPos secondPos = link.second().storagePos();
 
-        setRopeFlag(
-                level,
-                link.first().storagePos(),
-                false
-        );
+        // Удаляем только конкретное соединение из индексов.
+        unindexEndpoint(firstPos, id);
+        unindexEndpoint(secondPos, id);
 
-        setRopeFlag(
-                level,
-                link.second().storagePos(),
-                false
-        );
+        // Сбрасываем ROPE только тогда, когда соединений больше нет.
+        if (!isConnected(firstPos)) {
+            setRopeFlag(level, firstPos, false);
+        }
+
+        if (!isConnected(secondPos)) {
+            setRopeFlag(level, secondPos, false);
+        }
 
         setDirty();
 
@@ -499,7 +589,9 @@ public final class RopeConnectionsSavedData extends SavedData {
         sync(level);
 
         System.out.println(
-                "[ROPE REMOVE SHIP] Removed connection " + id
+                "[ROPE REMOVE] Removed connection " + id
+                        + " firstRemaining=" + getConnectionCount(firstPos)
+                        + " secondRemaining=" + getConnectionCount(secondPos)
         );
 
         return true;
@@ -519,36 +611,40 @@ public final class RopeConnectionsSavedData extends SavedData {
         BlockPos expectedStoragePos =
                 ship.getPlot().toPlot(localPos).immutable();
 
-        // Сначала проверяем индекс.
-        UUID indexedId = endpointToLink.get(expectedStoragePos);
+        LinkedHashSet<UUID> ids =
+                endpointToLinks.get(expectedStoragePos);
 
-        if (indexedId != null) {
+        if (ids != null) {
 
-            RopeSyncPayload.Link indexedLink = links.get(indexedId);
+            for (UUID id : ids) {
 
-            if (indexedLink != null) {
+                RopeSyncPayload.Link link = links.get(id);
 
-                if (matchesShipEndpoint(
-                        indexedLink.first(),
-                        shipUuid,
-                        localPos,
-                        expectedStoragePos
-                )) {
-                    return indexedLink.first().storagePos();
+                if (link == null) {
+                    continue;
                 }
 
                 if (matchesShipEndpoint(
-                        indexedLink.second(),
+                        link.first(),
                         shipUuid,
                         localPos,
                         expectedStoragePos
                 )) {
-                    return indexedLink.second().storagePos();
+                    return link.first().storagePos();
+                }
+
+                if (matchesShipEndpoint(
+                        link.second(),
+                        shipUuid,
+                        localPos,
+                        expectedStoragePos
+                )) {
+                    return link.second().storagePos();
                 }
             }
         }
 
-        // Если индекс не помог, проверяем все соединения.
+        // Резервный поиск.
         for (RopeSyncPayload.Link link : links.values()) {
 
             if (matchesShipEndpoint(
@@ -600,11 +696,6 @@ public final class RopeConnectionsSavedData extends SavedData {
             return false;
         }
 
-        if (endpointToLink.containsKey(first)
-                || endpointToLink.containsKey(second)) {
-            return false;
-        }
-
         RopeSyncPayload.Endpoint firstEndpoint =
                 createEndpoint(level, first);
 
@@ -621,13 +712,28 @@ public final class RopeConnectionsSavedData extends SavedData {
                 secondEndpoint
         );
 
-        if (!isRopeAnchor(firstState)
-                || !isRopeAnchor(secondState)) {
+        // -----------------------------------------------------
+        // ПРОВЕРКА ДОСТУПНОСТИ ОБОИХ ЯКОРЕЙ
+        // -----------------------------------------------------
+
+        if (!canAcceptConnection(firstEndpoint, firstState)) {
+            System.out.println(
+                    "[ROPE] First endpoint has no free connection slot: "
+                            + first
+            );
+            return false;
+        }
+
+        if (!canAcceptConnection(secondEndpoint, secondState)) {
+            System.out.println(
+                    "[ROPE] Second endpoint has no free connection slot: "
+                            + second
+            );
             return false;
         }
 
         // -----------------------------------------------------
-        // ПРОВЕРКА НАПРАВЛЕНИЯ ШКИВА
+        // ПРОВЕРКА НАПРАВЛЕНИЯ ШКИВОВ
         // -----------------------------------------------------
 
         if (!isPulleyConnectionAllowed(
@@ -675,9 +781,10 @@ public final class RopeConnectionsSavedData extends SavedData {
 
         links.put(id, link);
 
-        endpointToLink.put(first, id);
-        endpointToLink.put(second, id);
+        indexEndpoint(first, id);
+        indexEndpoint(second, id);
 
+        // ROPE включён, пока существует хотя бы одно соединение.
         setRopeFlag(level, first, true);
         setRopeFlag(level, second, true);
 
@@ -689,8 +796,11 @@ public final class RopeConnectionsSavedData extends SavedData {
 
         System.out.println(
                 "[ROPE] Connection created"
+                        + " id=" + id
                         + " first=" + first
                         + " second=" + second
+                        + " firstCount=" + getConnectionCount(first)
+                        + " secondCount=" + getConnectionCount(second)
                         + " distance=" + distance
         );
 
@@ -720,8 +830,7 @@ public final class RopeConnectionsSavedData extends SavedData {
             BlockPos endpoint,
             float delta
     ) {
-        UUID id = endpointToLink.get(endpoint);
-
+        UUID id = getFirstConnectionId(endpoint);
         if (id == null) {
             return false;
         }
@@ -1198,7 +1307,7 @@ public final class RopeConnectionsSavedData extends SavedData {
             ServerLevel level,
             BlockPos endpoint
     ) {
-        UUID id = endpointToLink.get(endpoint);
+        UUID id = getFirstConnectionId(endpoint);
 
         if (id == null) {
             return;
@@ -1206,7 +1315,28 @@ public final class RopeConnectionsSavedData extends SavedData {
 
         removeConnectionById(level, id);
     }
+    public int removeAllConnections(
+            ServerLevel level,
+            BlockPos endpoint
+    ) {
+        LinkedHashSet<UUID> ids = endpointToLinks.get(endpoint);
 
+        if (ids == null || ids.isEmpty()) {
+            return 0;
+        }
+
+        List<UUID> copy = new ArrayList<>(ids);
+
+        int removed = 0;
+
+        for (UUID id : copy) {
+            if (removeConnectionById(level, id)) {
+                removed++;
+            }
+        }
+
+        return removed;
+    }
     // ---------------------------------------------------------
     // CLIENT SYNC
     // ---------------------------------------------------------
