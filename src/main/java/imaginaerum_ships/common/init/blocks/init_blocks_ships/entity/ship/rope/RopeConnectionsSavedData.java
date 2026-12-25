@@ -660,10 +660,10 @@ public final class RopeConnectionsSavedData extends SavedData {
         if (!canAcceptConnection(level, firstEndpoint)
                 || !canAcceptConnection(level, secondEndpoint)) return false;
 
-        if (!firstPulley && !isPulleyConnectionAllowed(level, firstEndpoint, secondEndpoint))
+        if (!isPulleyConnectionAllowed(level, firstEndpoint, secondEndpoint))
             return false;
 
-        if (!secondPulley && !isPulleyConnectionAllowed(level, secondEndpoint, firstEndpoint))
+        if (!isPulleyConnectionAllowed(level, secondEndpoint, firstEndpoint))
             return false;
 
         double distance = distanceBetween(level, firstEndpoint, secondEndpoint);
@@ -704,22 +704,55 @@ public final class RopeConnectionsSavedData extends SavedData {
     private static boolean isPulleyConnectionAllowed(
             ServerLevel level,
             RopeSyncPayload.Endpoint pulleyEndpoint,
-            RopeSyncPayload.Endpoint otherEndpoint) {
-
+            RopeSyncPayload.Endpoint otherEndpoint
+    ) {
         BlockState state = getEndpointState(level, pulleyEndpoint);
-        if (state == null) return false;
-        if (!(state.getBlock() instanceof PulleyBlock)) return true;
 
-        Vec3 direction = getDirectionBetweenEndpoints(level, pulleyEndpoint, otherEndpoint);
-        if (direction == null || direction.lengthSqr() < 0.000001) return false;
+        Vec3 ropeAxis;
+
+        if (pulleyEndpoint.isSuspendedPulley()) {
+            // Ось подвесного шкива определяется направлением несущего каната.
+            ropeAxis = getSuspendedPulleyRopeAxis(
+                    level,
+                    pulleyEndpoint.pulleyId()
+            );
+        } else {
+            if (state == null || !(state.getBlock() instanceof PulleyBlock))
+                return true;
+
+            ropeAxis = getPulleyRopeAxis(state);
+        }
+
+        if (ropeAxis == null || ropeAxis.lengthSqr() < 0.000001)
+            return false;
+
+        Vec3 direction = getDirectionBetweenEndpoints(
+                level,
+                pulleyEndpoint,
+                otherEndpoint
+        );
+
+        if (direction == null || direction.lengthSqr() < 0.000001)
+            return false;
 
         direction = direction.normalize();
+        ropeAxis = ropeAxis.normalize();
 
-        Vec3 ropeAxis = getPulleyRopeAxis(state);
         Vec3 verticalAxis = new Vec3(0, 1, 0);
         Vec3 sideAxis = ropeAxis.cross(verticalAxis);
 
-        if (sideAxis.lengthSqr() < 0.000001) return false;
+        // Для вертикального несущего каната боковое направление
+        // определяем относительно самой оси каната.
+        if (sideAxis.lengthSqr() < 0.000001) {
+            boolean allowed = Math.abs(direction.dot(ropeAxis)) >= 0.5;
+
+            System.out.println("[ROPE PULLEY CHECK]"
+                    + " suspended=" + pulleyEndpoint.isSuspendedPulley()
+                    + " alignment=" + Math.abs(direction.dot(ropeAxis))
+                    + " allowed=" + allowed);
+
+            return allowed;
+        }
 
         sideAxis = sideAxis.normalize();
 
@@ -727,28 +760,74 @@ public final class RopeConnectionsSavedData extends SavedData {
         boolean allowed = sideAlignment <= 0.5;
 
         System.out.println("[ROPE PULLEY CHECK]"
-                + " pos=" + pulleyEndpoint.storagePos()
-                + " facing=" + state.getValue(PulleyBlock.FACING)
-                + " rotation=" + state.getValue(PulleyBlock.ROTATION)
+                + " suspended=" + pulleyEndpoint.isSuspendedPulley()
+                + " direction=" + direction
                 + " ropeAxis=" + ropeAxis
                 + " sideAxis=" + sideAxis
-                + " direction=" + direction
                 + " sideAlignment=" + sideAlignment
                 + " allowed=" + allowed);
 
         return allowed;
     }
+    private static Vec3 getSuspendedPulleyRopeAxis(
+            ServerLevel level,
+            UUID pulleyId
+    ) {
+        RopeConnectionsSavedData data = get(level);
 
+        StoredPulley pulley = data.pulleyAttachments.get(pulleyId);
+        if (pulley == null) return null;
+
+        RopeSyncPayload.Link carrier = data.links.get(pulley.carrierLinkId());
+        if (carrier == null) return null;
+
+        RopeCurve curve = buildSuspendedPulleyCurve(level, carrier);
+        if (curve == null) return null;
+
+        float parameter = pulley.parameter();
+
+        double before = Math.max(0.0, parameter - 0.005);
+        double after = Math.min(1.0, parameter + 0.005);
+
+        Vec3 first = curve.pointAtParameter(before);
+        Vec3 second = curve.pointAtParameter(after);
+
+        // Если несущий канат находится на одном корабле,
+        // кривая построена в локальных координатах.
+        if (carrier.first().shipUuid() != null
+                && carrier.first().shipUuid().equals(carrier.second().shipUuid())) {
+
+            ShipEntity ship = findEndpointShip(level, carrier.first());
+            if (ship == null) return null;
+
+            first = ship.localToWorld(first);
+            second = ship.localToWorld(second);
+        }
+
+        Vec3 axis = second.subtract(first);
+
+        return axis.lengthSqr() < 0.000001
+                ? null
+                : axis.normalize();
+    }
     private static Vec3 getPulleyRopeAxis(BlockState state) {
         Direction facing = state.getValue(PulleyBlock.FACING);
 
+        // Шкив на полу или потолке:
+        // рабочая ось поворачивается вместе с ROTATION.
         if (facing.getAxis() == Direction.Axis.Y) {
             int rotation = state.getValue(PulleyBlock.ROTATION);
-            return (rotation & 1) == 0 ? new Vec3(0, 0, 1) : new Vec3(1, 0, 0);
+            double angle = rotation * Math.PI / 2.0;
+
+            return new Vec3(
+                    -Math.sin(angle),
+                    0.0,
+                    Math.cos(angle)
+            );
         }
 
-        if (facing.getAxis() == Direction.Axis.Z) return new Vec3(0, 0, 1);
-        return new Vec3(1, 0, 0);
+        // Шкив на стене: рабочее направление вертикальное.
+        return new Vec3(0.0, 1.0, 0.0);
     }
 
     private static Vec3 getDirectionBetweenEndpoints(

@@ -18,7 +18,8 @@ import net.neoforged.neoforge.network.PacketDistributor;
 public final class RopeSuspendedPulleyTensionClientHandler {
 
     private RopeSuspendedPulleyTensionClientHandler() {}
-
+    private static final int PACKET_INTERVAL = 3;
+    private static long lastPacketTick = Long.MIN_VALUE;
     private static boolean trySend(Player player) {
         if (player == null
                 || !player.getMainHandItem().isEmpty()
@@ -34,13 +35,20 @@ public final class RopeSuspendedPulleyTensionClientHandler {
 
         if (hit == null) return false;
 
-        // Shift — ослабление.
-        // Обычный ПКМ — натягивание.
-        float delta = player.isShiftKeyDown() ? 1.0f : -1.0f;
+// Не отправляем несколько пакетов от одного клика.
+        long currentTick = player.level().getGameTime();
 
-        PacketDistributor.sendToServer(
-                new AdjustSuspendedPulleySlackPayload(delta)
-        );
+        if (lastPacketTick == Long.MIN_VALUE
+                || currentTick - lastPacketTick >= PACKET_INTERVAL) {
+
+            lastPacketTick = currentTick;
+
+            float delta = player.isShiftKeyDown() ? 1.0f : -1.0f;
+
+            PacketDistributor.sendToServer(
+                    new AdjustSuspendedPulleySlackPayload(delta)
+            );
+        }
 
         return true;
     }

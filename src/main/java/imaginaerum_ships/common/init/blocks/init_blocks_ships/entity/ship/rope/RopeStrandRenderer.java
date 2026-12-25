@@ -530,36 +530,9 @@ public final class RopeStrandRenderer {
         }
 
         // Мачта.
-        if (state.getBlock() instanceof MastBlock) {
-            Direction.Axis axis = state.getValue(RotatedPillarBlock.AXIS);
-
-            double x = direction.x;
-            double y = direction.y;
-            double z = direction.z;
-
-            return switch (axis) {
-                case X -> {
-                    if (Math.abs(y) >= Math.abs(z))
-                        yield new Vec3(0, y >= 0 ? 0.25 : -0.25, 0);
-
-                    yield new Vec3(0, 0, z >= 0 ? 0.25 : -0.25);
-                }
-
-                case Y -> {
-                    if (Math.abs(x) >= Math.abs(z))
-                        yield new Vec3(x >= 0 ? 0.25 : -0.25, 0, 0);
-
-                    yield new Vec3(0, 0, z >= 0 ? 0.25 : -0.25);
-                }
-
-                case Z -> {
-                    if (Math.abs(x) >= Math.abs(y))
-                        yield new Vec3(x >= 0 ? 0.25 : -0.25, 0, 0);
-
-                    yield new Vec3(0, y >= 0 ? 0.25 : -0.25, 0);
-                }
-            };
-        }
+        // Мачта: крепление строго в центре блока.
+        if (state.getBlock() instanceof MastBlock)
+            return Vec3.ZERO;
 
         return Vec3.ZERO;
     }

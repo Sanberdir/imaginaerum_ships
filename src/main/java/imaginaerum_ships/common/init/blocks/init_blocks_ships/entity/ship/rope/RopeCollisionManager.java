@@ -643,33 +643,8 @@ public final class RopeCollisionManager {
                     .scale(3.5 / 16.0);
         }
 
-        if (state.getBlock() instanceof MastBlock) {
-            Direction.Axis axis = state.getValue(RotatedPillarBlock.AXIS);
-            double x = Math.abs(direction.x), y = Math.abs(direction.y), z = Math.abs(direction.z);
-
-            return switch (axis) {
-                case X -> {
-                    if (y >= z) {
-                        yield new Vec3(0.0, direction.y < 0.0 ? -0.25 : 0.25, 0.0);
-                    }
-                    yield new Vec3(0.0, 0.0, direction.z < 0.0 ? -0.25 : 0.25);
-                }
-
-                case Y -> {
-                    if (x >= z) {
-                        yield new Vec3(direction.x < 0.0 ? -0.25 : 0.25, 0.0, 0.0);
-                    }
-                    yield new Vec3(0.0, 0.0, direction.z < 0.0 ? -0.25 : 0.25);
-                }
-
-                case Z -> {
-                    if (x >= y) {
-                        yield new Vec3(direction.x < 0.0 ? -0.25 : 0.25, 0.0, 0.0);
-                    }
-                    yield new Vec3(0.0, direction.y < 0.0 ? -0.25 : 0.25, 0.0);
-                }
-            };
-        }
+        if (state.getBlock() instanceof MastBlock)
+            return Vec3.ZERO;
 
         return Vec3.ZERO;
     }
