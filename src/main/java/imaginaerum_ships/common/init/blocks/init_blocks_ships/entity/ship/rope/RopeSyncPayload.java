@@ -90,6 +90,11 @@ public record RopeSyncPayload(List<Link> links)
         }
 
         buf.writeBlockPos(endpoint.localPos());
+        buf.writeBoolean(endpoint.pulleyId() != null);
+
+        if (endpoint.pulleyId() != null) {
+            buf.writeUUID(endpoint.pulleyId());
+        }
     }
 
     private static Endpoint readEndpoint(FriendlyByteBuf buf) {
@@ -100,11 +105,15 @@ public record RopeSyncPayload(List<Link> links)
                 : null;
 
         BlockPos localPos = buf.readBlockPos();
+        UUID pulleyId = buf.readBoolean()
+                ? buf.readUUID()
+                : null;
 
         return new Endpoint(
                 storagePos,
                 shipUuid,
-                localPos
+                localPos,
+                pulleyId
         );
     }
 
@@ -130,11 +139,25 @@ public record RopeSyncPayload(List<Link> links)
     public record Endpoint(
             BlockPos storagePos,
             @Nullable UUID shipUuid,
-            BlockPos localPos
+            BlockPos localPos,
+            @Nullable UUID pulleyId
     ) {
         public Endpoint {
             storagePos = storagePos.immutable();
             localPos = localPos.immutable();
+        }
+
+        // Совместимость с существующими вызовами.
+        public Endpoint(
+                BlockPos storagePos,
+                @Nullable UUID shipUuid,
+                BlockPos localPos
+        ) {
+            this(storagePos, shipUuid, localPos, null);
+        }
+
+        public boolean isSuspendedPulley() {
+            return pulleyId != null;
         }
     }
 }

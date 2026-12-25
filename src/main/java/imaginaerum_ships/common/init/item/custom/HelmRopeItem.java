@@ -5,6 +5,8 @@ import imaginaerum_ships.common.init.blocks.init_blocks_ships.custom.MastBlock;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.custom.PulleyBlock;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.rope.RopeConnectionsSavedData;
 
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.rope.RopePulleyPlacement;
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.rope.RopeSyncPayload;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.nbt.CompoundTag;
@@ -12,7 +14,9 @@ import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.stats.Stats;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.world.InteractionResultHolder;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
@@ -56,12 +60,50 @@ public class HelmRopeItem extends Item {
     public InteractionResult useOn(UseOnContext context) {
 
         Level level = context.getLevel();
+        Player player = context.getPlayer();
 
+        if (player == null) {
+            return InteractionResult.PASS;
+        }
+
+        // Сначала проверяем, не наведён ли игрок на подвесной шкив.
+        RopePulleyPlacement.PulleyHit pulleyHit =
+                RopePulleyPlacement.findNearestSuspendedPulley(
+                        level,
+                        player
+                );
+
+        if (pulleyHit != null) {
+
+            if (level.isClientSide) {
+                return InteractionResult.sidedSuccess(true);
+            }
+
+            if (!(level instanceof ServerLevel serverLevel)) {
+                return InteractionResult.FAIL;
+            }
+
+            RopeConnectionsSavedData connections =
+                    RopeConnectionsSavedData.get(serverLevel);
+
+            RopeSyncPayload.Endpoint endpoint =
+                    connections.createSuspendedPulleyEndpoint(
+                            pulleyHit.pulleyId()
+                    );
+
+            return handleEndpoint(
+                    serverLevel,
+                    player,
+                    context.getItemInHand(),
+                    endpoint
+            );
+        }
+
+        // Обычная установка на блоки остаётся прежней.
         BlockPos clickedPos = context.getClickedPos().immutable();
 
         BlockState clickedState = level.getBlockState(clickedPos);
 
-        // Кнехты и мачты являются точками крепления.
         if (!isRopeAnchor(clickedState)) {
             return InteractionResult.PASS;
         }
@@ -74,16 +116,72 @@ public class HelmRopeItem extends Item {
             return InteractionResult.FAIL;
         }
 
-        Player player = context.getPlayer();
+        RopeSyncPayload.Endpoint endpoint =
+                RopeConnectionsSavedData.get(serverLevel)
+                        .createBlockEndpoint(serverLevel, clickedPos);
 
-        if (player == null) {
-            return InteractionResult.FAIL;
+        return handleEndpoint(
+                serverLevel,
+                player,
+                context.getItemInHand(),
+                endpoint
+        );
+    }
+    @Override
+    public InteractionResultHolder<ItemStack> use(
+            Level level,
+            Player player,
+            InteractionHand hand
+    ) {
+        ItemStack stack = player.getItemInHand(hand);
+
+        RopePulleyPlacement.PulleyHit hit =
+                RopePulleyPlacement.findNearestSuspendedPulley(
+                        level,
+                        player
+                );
+
+        if (hit == null) {
+            return InteractionResultHolder.pass(stack);
         }
 
-        ItemStack stack = context.getItemInHand();
+        if (level.isClientSide) {
+            return InteractionResultHolder.sidedSuccess(stack, true);
+        }
+
+        if (!(level instanceof ServerLevel serverLevel)) {
+            return InteractionResultHolder.fail(stack);
+        }
 
         RopeConnectionsSavedData connections =
                 RopeConnectionsSavedData.get(serverLevel);
+
+        RopeSyncPayload.Endpoint endpoint =
+                connections.createSuspendedPulleyEndpoint(
+                        hit.pulleyId()
+                );
+
+        InteractionResult result = handleEndpoint(
+                serverLevel,
+                player,
+                stack,
+                endpoint
+        );
+
+        return new InteractionResultHolder<>(result, stack);
+    }
+    private InteractionResult handleEndpoint(
+            ServerLevel level,
+            Player player,
+            ItemStack stack,
+            RopeSyncPayload.Endpoint clickedEndpoint
+    ) {
+        if (clickedEndpoint == null) {
+            return InteractionResult.FAIL;
+        }
+
+        RopeConnectionsSavedData connections =
+                RopeConnectionsSavedData.get(level);
 
         CompoundTag root = readCustomData(stack);
 
@@ -94,12 +192,11 @@ public class HelmRopeItem extends Item {
         if (!root.contains(PENDING_KEY, Tag.TAG_COMPOUND)) {
 
             if (!connections.canAcceptConnection(
-                    serverLevel,
-                    clickedPos
+                    level,
+                    clickedEndpoint
             )) {
-
                 player.displayClientMessage(
-                        Component.literal("Эта точка крепления уже соединена."),
+                        Component.literal("Эта точка крепления недоступна."),
                         true
                 );
 
@@ -110,12 +207,29 @@ public class HelmRopeItem extends Item {
 
             pending.putString(
                     DIMENSION_KEY,
-                    serverLevel.dimension().location().toString()
+                    level.dimension().location().toString()
             );
 
-            pending.putInt("X", clickedPos.getX());
-            pending.putInt("Y", clickedPos.getY());
-            pending.putInt("Z", clickedPos.getZ());
+            pending.putBoolean(
+                    "SuspendedPulley",
+                    clickedEndpoint.isSuspendedPulley()
+            );
+
+            if (clickedEndpoint.isSuspendedPulley()) {
+
+                pending.putUUID(
+                        "PulleyId",
+                        clickedEndpoint.pulleyId()
+                );
+
+            } else {
+
+                BlockPos pos = clickedEndpoint.storagePos();
+
+                pending.putInt("X", pos.getX());
+                pending.putInt("Y", pos.getY());
+                pending.putInt("Z", pos.getZ());
+            }
 
             root.put(PENDING_KEY, pending);
 
@@ -125,7 +239,7 @@ public class HelmRopeItem extends Item {
             );
 
             player.displayClientMessage(
-                    Component.literal("Первая точка крепления выбрана. Выбери вторую."),
+                    Component.literal("Первая точка выбрана. Выбери вторую."),
                     true
             );
 
@@ -141,7 +255,7 @@ public class HelmRopeItem extends Item {
         String selectedDimension = pending.getString(DIMENSION_KEY);
 
         String currentDimension =
-                serverLevel.dimension().location().toString();
+                level.dimension().location().toString();
 
         if (!currentDimension.equals(selectedDimension)) {
 
@@ -149,7 +263,7 @@ public class HelmRopeItem extends Item {
 
             player.displayClientMessage(
                     Component.literal(
-                            "Выбор сброшен: точки крепления должны находиться в одном измерении."
+                            "Точки крепления должны находиться в одном измерении."
                     ),
                     true
             );
@@ -157,13 +271,42 @@ public class HelmRopeItem extends Item {
             return InteractionResult.FAIL;
         }
 
-        BlockPos firstPos = new BlockPos(
-                pending.getInt("X"),
-                pending.getInt("Y"),
-                pending.getInt("Z")
-        );
+        RopeSyncPayload.Endpoint firstEndpoint;
 
-        if (firstPos.equals(clickedPos)) {
+        if (pending.getBoolean("SuspendedPulley")) {
+
+            firstEndpoint = connections.createSuspendedPulleyEndpoint(
+                    pending.getUUID("PulleyId")
+            );
+
+        } else {
+
+            BlockPos firstPos = new BlockPos(
+                    pending.getInt("X"),
+                    pending.getInt("Y"),
+                    pending.getInt("Z")
+            );
+
+            firstEndpoint = connections.createBlockEndpoint(
+                    level,
+                    firstPos
+            );
+        }
+
+        if (firstEndpoint == null
+                || !connections.canAcceptConnection(level, firstEndpoint)) {
+
+            clearPending(stack);
+
+            player.displayClientMessage(
+                    Component.literal("Первая точка крепления больше недоступна."),
+                    true
+            );
+
+            return InteractionResult.FAIL;
+        }
+
+        if (firstEndpoint.equals(clickedEndpoint)) {
 
             clearPending(stack);
 
@@ -175,33 +318,12 @@ public class HelmRopeItem extends Item {
             return InteractionResult.SUCCESS;
         }
 
-        BlockState firstState = serverLevel.getBlockState(firstPos);
-
-        if (!isRopeAnchor(firstState)
-                || !connections.canAcceptConnection(
-                serverLevel,
-                firstPos
-        )) {
-
-            clearPending(stack);
-
-            player.displayClientMessage(
-                    Component.literal(
-                            "Первая точка крепления больше недоступна. Выбор сброшен."
-                    ),
-                    true
-            );
-
-            return InteractionResult.FAIL;
-        }
-
         if (!connections.canAcceptConnection(
-                serverLevel,
-                clickedPos
+                level,
+                clickedEndpoint
         )) {
-
             player.displayClientMessage(
-                    Component.literal("Вторая точка крепления уже соединена."),
+                    Component.literal("Вторая точка крепления недоступна."),
                     true
             );
 
@@ -213,14 +335,13 @@ public class HelmRopeItem extends Item {
         // -------------------------------------------------
 
         if (!connections.addConnection(
-                serverLevel,
-                firstPos,
-                clickedPos
+                level,
+                firstEndpoint,
+                clickedEndpoint
         )) {
-
             player.displayClientMessage(
                     Component.literal(
-                            "Не удалось создать соединение: точка занята или расстояние слишком велико."
+                            "Не удалось создать соединение: проверь расстояние и положение шкива."
                     ),
                     true
             );

@@ -209,10 +209,11 @@ public final class RopeStrandRenderer {
                     link.second()
             );
 
-            // Соединение могло устареть:
-            // блок якоря удалён или заменён.
-            if (!isRopeAnchor(firstState)
-                    || !isRopeAnchor(secondState)) {
+            if (!isValidRopeEndpoint(
+                    level, link.first(), firstState, partialTick
+            ) || !isValidRopeEndpoint(
+                    level, link.second(), secondState, partialTick
+            )) {
                 continue;
             }
 
@@ -235,10 +236,11 @@ public final class RopeStrandRenderer {
                         link.second().localPos()
                 );
 
-                // Повторно проверяем блоки именно в локальном
-                // хранилище корабля.
-                if (!isRopeAnchor(firstState)
-                        || !isRopeAnchor(secondState)) {
+                if (!isValidRopeEndpoint(
+                        level, link.first(), firstState, partialTick
+                ) || !isValidRopeEndpoint(
+                        level, link.second(), secondState, partialTick
+                )) {
                     continue;
                 }
 
@@ -331,7 +333,140 @@ public final class RopeStrandRenderer {
             buffers.endBatch(ROPE_RENDER_TYPE);
         }
     }
+    private static Vec3 resolveSuspendedPulleyPosition(
+            ClientLevel level,
+            UUID pulleyId,
+            float partialTick
+    ) {
+        RopePulleySyncPayload.Attachment attachment = null;
 
+        for (RopePulleySyncPayload.Attachment candidate
+                : ClientRopePulleys.get()) {
+
+            if (candidate.id().equals(pulleyId)) {
+                attachment = candidate;
+                break;
+            }
+        }
+
+        if (attachment == null) {
+            return null;
+        }
+
+        RopeSyncPayload.Link carrier = findCarrierLink(
+                ClientRopeConnections.getLinks(),
+                attachment
+        );
+
+        if (carrier == null) {
+            return null;
+        }
+
+        Vec3 start = resolveEndpoint(
+                level,
+                carrier.first(),
+                carrier.second(),
+                partialTick
+        );
+
+        Vec3 end = resolveEndpoint(
+                level,
+                carrier.second(),
+                carrier.first(),
+                partialTick
+        );
+
+        if (start == null || end == null) {
+            return null;
+        }
+
+        float slack = ClientRopeConnections.getRenderSlack(carrier);
+
+        BlockState firstState = resolveEndpointState(
+                level,
+                carrier.first()
+        );
+
+        BlockState secondState = resolveEndpointState(
+                level,
+                carrier.second()
+        );
+
+        ShipEntity ropeShip = findSharedShip(level, carrier);
+
+        Vec3 curveStart = start;
+        Vec3 curveEnd = end;
+
+        BlockGetter collisionBlocks = null;
+
+        boolean bothWorld =
+                carrier.first().shipUuid() == null
+                        && carrier.second().shipUuid() == null;
+
+        if (ropeShip != null && ropeShip.getPlot() != null) {
+
+            Vec3 firstLocal = Vec3.atCenterOf(
+                    carrier.first().localPos()
+            );
+
+            Vec3 secondLocal = Vec3.atCenterOf(
+                    carrier.second().localPos()
+            );
+
+            Vec3 direction = secondLocal.subtract(firstLocal);
+
+            curveStart = firstLocal.add(
+                    getAttachmentOffset(firstState, direction)
+            );
+
+            curveEnd = secondLocal.add(
+                    getAttachmentOffset(
+                            secondState,
+                            direction.scale(-1.0)
+                    )
+            );
+
+            if (slack > 0.001f) {
+                collisionBlocks = new ShipBlockGetter(ropeShip);
+            }
+
+        } else if (bothWorld && slack > 0.001f) {
+
+            collisionBlocks = level;
+        }
+
+        Vec3 line = curveEnd.subtract(curveStart);
+
+        double distance = line.length();
+
+        if (distance < 0.001) {
+            return null;
+        }
+
+        double sag = Math.min(
+                1.25,
+                distance * 0.16
+        ) * slack;
+
+        Vec3 sagDirection = getSagDirection(
+                curveStart,
+                curveEnd,
+                firstState,
+                secondState
+        );
+
+        RopeCurve curve = new RopeCurve(
+                curveStart,
+                curveEnd,
+                sag,
+                sagDirection,
+                collisionBlocks,
+                ropeShip,
+                partialTick
+        );
+
+        return curve.pointAtParameter(attachment.parameter());
+    }
     private static RopeSyncPayload.Link findCarrierLink(
             List<RopeSyncPayload.Link> links,
             RopePulleySyncPayload.Attachment attachment
@@ -604,6 +739,13 @@ public final class RopeStrandRenderer {
             RopeSyncPayload.Endpoint otherEndpoint,
             float partialTick
     ) {
+        if (endpoint.isSuspendedPulley()) {
+            return resolveSuspendedPulleyPosition(
+                    level,
+                    endpoint.pulleyId(),
+                    partialTick
+            );
+        }
         BlockState state = resolveEndpointState(level, endpoint);
 
         if (!isRopeAnchor(state)) {
@@ -810,10 +952,29 @@ public final class RopeStrandRenderer {
 
         return RopeAnchorSupport.isAnchor(state);
     }
+    private static boolean isValidRopeEndpoint(
+            ClientLevel level,
+            RopeSyncPayload.Endpoint endpoint,
+            BlockState state,
+            float partialTick
+    ) {
+        if (endpoint.isSuspendedPulley()) {
+            return resolveSuspendedPulleyPosition(
+                    level,
+                    endpoint.pulleyId(),
+                    partialTick
+            ) != null;
+        }
+
+        return isRopeAnchor(state);
+    }
     private static BlockState resolveEndpointState(
             ClientLevel level,
             RopeSyncPayload.Endpoint endpoint
     ) {
+        if (endpoint.isSuspendedPulley()) {
+            return null;
+        }
         if (endpoint.shipUuid() != null) {
             ShipEntity ship = findShip(level, endpoint.shipUuid());
 

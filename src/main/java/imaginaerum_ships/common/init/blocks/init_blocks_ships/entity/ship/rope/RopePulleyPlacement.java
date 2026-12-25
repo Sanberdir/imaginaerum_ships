@@ -364,10 +364,176 @@ public final class RopePulleyPlacement {
         );
     }
 
-    // =====================================================
-    // SHIP / ENDPOINT RESOLUTION
-    // =====================================================
+    public record PulleyHit(
+            UUID pulleyId,
+            float parameter,
+            double rayDistance,
+            Vec3 position
+    ) {}
+    private record PulleyCandidate(
+            UUID id,
+            float parameter,
+            RopeSyncPayload.Link link
+    ) {}
+    public static PulleyHit findNearestSuspendedPulley(
+            Level level,
+            Player player
+    ) {
+        Vec3 rayStart = player.getEyePosition();
+        Vec3 rayDirection = player.getLookAngle().normalize();
 
+        double range = player.blockInteractionRange();
+
+        Vec3 rayEnd = rayStart.add(
+                rayDirection.scale(range)
+        );
+
+        AABB searchBounds = new AABB(
+                rayStart,
+                rayEnd
+        ).inflate(128.0);
+
+        List<PulleyCandidate> candidates = new ArrayList<>();
+
+        if (level instanceof ServerLevel serverLevel) {
+
+            RopeConnectionsSavedData data =
+                    RopeConnectionsSavedData.get(serverLevel);
+
+            for (RopeConnectionsSavedData.SuspendedPulleyEntry pulley
+                    : data.getSuspendedPulleyEntriesSnapshot()) {
+
+                RopeSyncPayload.Link carrier = data.getLink(
+                        pulley.carrierLinkId()
+                );
+
+                if (carrier != null) {
+                    candidates.add(new PulleyCandidate(
+                            pulley.id(),
+                            pulley.parameter(),
+                            carrier
+                    ));
+                }
+            }
+
+        } else {
+
+            for (RopePulleySyncPayload.Attachment pulley
+                    : ClientRopePulleys.get()) {
+
+                RopeSyncPayload.Link carrier = findCarrierLink(
+                        ClientRopeConnections.getLinks(),
+                        pulley
+                );
+
+                if (carrier != null) {
+                    candidates.add(new PulleyCandidate(
+                            pulley.id(),
+                            pulley.parameter(),
+                            carrier
+                    ));
+                }
+            }
+        }
+
+        PulleyHit bestHit = null;
+
+        double bestDistanceSqr = 0.36 * 0.36;
+
+        for (PulleyCandidate candidate : candidates) {
+
+            CurveData data = buildCurve(
+                    level,
+                    player,
+                    new Candidate(candidate.id(), candidate.link()),
+                    searchBounds
+            );
+
+            if (data == null) {
+                continue;
+            }
+
+            Vec3 point = data.curve().pointAtParameter(
+                    candidate.parameter()
+            );
+
+            Vec3 fromRay = point.subtract(rayStart);
+
+            double rayParameter = clamp(
+                    fromRay.dot(rayDirection),
+                    0.0,
+                    range
+            );
+
+            Vec3 nearestRayPoint = rayStart.add(
+                    rayDirection.scale(rayParameter)
+            );
+
+            double distanceSqr = point.distanceToSqr(
+                    nearestRayPoint
+            );
+
+            if (distanceSqr >= bestDistanceSqr) {
+                continue;
+            }
+
+            bestDistanceSqr = distanceSqr;
+
+            bestHit = new PulleyHit(
+                    candidate.id(),
+                    candidate.parameter(),
+                    rayParameter,
+                    point
+            );
+        }
+
+        if (bestHit == null) {
+            return null;
+        }
+
+        HitResult obstruction = level.clip(
+                new ClipContext(
+                        rayStart,
+                        rayEnd,
+                        ClipContext.Block.COLLIDER,
+                        ClipContext.Fluid.NONE,
+                        player
+                )
+        );
+
+        if (obstruction.getType() != HitResult.Type.MISS) {
+
+            double obstructionDistance =
+                    obstruction.getLocation().distanceTo(rayStart);
+
+            if (obstructionDistance + 0.12 < bestHit.rayDistance()) {
+                return null;
+            }
+        }
+
+        return bestHit;
+    }
+    private static RopeSyncPayload.Link findCarrierLink(
+            List<RopeSyncPayload.Link> links,
+            RopePulleySyncPayload.Attachment attachment
+    ) {
+        for (RopeSyncPayload.Link link : links) {
+
+            boolean direct =
+                    link.first().equals(attachment.first())
+                            && link.second().equals(attachment.second());
+
+            boolean reversed =
+                    link.first().equals(attachment.second())
+                            && link.second().equals(attachment.first());
+
+            if (direct || reversed) {
+                return link;
+            }
+        }
+
+        return null;
+    }
     private static ShipEntity findShip(
             Level level,
             UUID uuid,

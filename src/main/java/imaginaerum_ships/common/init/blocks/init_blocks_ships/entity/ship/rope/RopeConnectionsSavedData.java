@@ -48,7 +48,11 @@ public final class RopeConnectionsSavedData extends SavedData {
             UUID carrierLinkId,
             float parameter
     ) {}
-
+    public record SuspendedPulleyEntry(
+            UUID id,
+            UUID carrierLinkId,
+            float parameter
+    ) {}
     public record LinkEntry(
             UUID id,
             RopeSyncPayload.Link link
@@ -59,7 +63,64 @@ public final class RopeConnectionsSavedData extends SavedData {
 
     private final Map<BlockPos, LinkedHashSet<UUID>> endpointToLinks =
             new HashMap<>();
+    public List<SuspendedPulleyEntry> getSuspendedPulleyEntriesSnapshot() {
+        List<SuspendedPulleyEntry> result = new ArrayList<>();
 
+        for (StoredPulley pulley : pulleyAttachments.values()) {
+            result.add(new SuspendedPulleyEntry(
+                    pulley.id(),
+                    pulley.carrierLinkId(),
+                    pulley.parameter()
+            ));
+        }
+
+        return List.copyOf(result);
+    }
+
+    public RopeSyncPayload.Link getLink(UUID id) {
+        return links.get(id);
+    }
+
+    public RopeSyncPayload.Endpoint createBlockEndpoint(
+            ServerLevel level,
+            BlockPos pos
+    ) {
+        return createEndpoint(level, pos.immutable());
+    }
+
+    public RopeSyncPayload.Endpoint createSuspendedPulleyEndpoint(UUID pulleyId) {
+        if (!pulleyAttachments.containsKey(pulleyId)) {
+            return null;
+        }
+
+        return new RopeSyncPayload.Endpoint(
+                BlockPos.ZERO,
+                null,
+                BlockPos.ZERO,
+                pulleyId
+        );
+    }
+
+    public boolean canAcceptConnection(
+            ServerLevel level,
+            RopeSyncPayload.Endpoint endpoint
+    ) {
+        if (endpoint == null) {
+            return false;
+        }
+
+        if (endpoint.isSuspendedPulley()) {
+            return resolveSuspendedPulleyPosition(
+                    level,
+                    endpoint.pulleyId()
+            ) != null;
+        }
+
+        return canAcceptConnection(
+                endpoint,
+                getEndpointState(level, endpoint)
+        );
+    }
     private RopeConnectionsSavedData() {}
 
     public static RopeConnectionsSavedData get(ServerLevel level) {
@@ -585,7 +646,7 @@ public final class RopeConnectionsSavedData extends SavedData {
                 continue;
             }
 
-            if (first.storagePos().equals(second.storagePos())) {
+            if (first.equals(second)) {
                 continue;
             }
 
@@ -681,10 +742,15 @@ public final class RopeConnectionsSavedData extends SavedData {
                 tag.getInt("LocalZ")
         );
 
+        UUID pulleyId = tag.hasUUID("PulleyId")
+                ? tag.getUUID("PulleyId")
+                : null;
+
         return new RopeSyncPayload.Endpoint(
                 storagePos,
                 shipUuid,
-                localPos
+                localPos,
+                pulleyId
         );
     }
 
@@ -736,7 +802,9 @@ public final class RopeConnectionsSavedData extends SavedData {
         tag.putInt("LocalX", local.getX());
         tag.putInt("LocalY", local.getY());
         tag.putInt("LocalZ", local.getZ());
-
+        if (endpoint.pulleyId() != null) {
+            tag.putUUID("PulleyId", endpoint.pulleyId());
+        }
         return tag;
     }
 
@@ -873,8 +941,8 @@ public final class RopeConnectionsSavedData extends SavedData {
             ServerLevel level,
             RopeSyncPayload.Endpoint endpoint
     ) {
-
-        if (endpoint.shipUuid() != null) {
+        if (endpoint.isSuspendedPulley()
+                || endpoint.shipUuid() != null) {
             return endpoint;
         }
 
@@ -1225,72 +1293,47 @@ public final class RopeConnectionsSavedData extends SavedData {
             BlockPos firstPos,
             BlockPos secondPos
     ) {
-        BlockPos first = firstPos.immutable();
-        BlockPos second = secondPos.immutable();
-
-        if (first.equals(second)) {
-            return false;
-        }
-
-        RopeSyncPayload.Endpoint firstEndpoint =
-                createEndpoint(level, first);
-
-        RopeSyncPayload.Endpoint secondEndpoint =
-                createEndpoint(level, second);
-
-        BlockState firstState = getEndpointState(
+        return addConnection(
                 level,
-                firstEndpoint
+                createEndpoint(level, firstPos.immutable()),
+                createEndpoint(level, secondPos.immutable())
         );
+    }
 
-        BlockState secondState = getEndpointState(
-                level,
-                secondEndpoint
-        );
-
-        // -----------------------------------------------------
-        // ПРОВЕРКА ДОСТУПНОСТИ ОБОИХ ЯКОРЕЙ
-        // -----------------------------------------------------
-
-        if (!canAcceptConnection(firstEndpoint, firstState)) {
-            System.out.println(
-                    "[ROPE] First endpoint has no free connection slot: "
-                            + first
-            );
+    public boolean addConnection(
+            ServerLevel level,
+            RopeSyncPayload.Endpoint firstEndpoint,
+            RopeSyncPayload.Endpoint secondEndpoint
+    ) {
+        if (firstEndpoint == null
+                || secondEndpoint == null
+                || firstEndpoint.equals(secondEndpoint)) {
             return false;
         }
 
-        if (!canAcceptConnection(secondEndpoint, secondState)) {
-            System.out.println(
-                    "[ROPE] Second endpoint has no free connection slot: "
-                            + second
-            );
+        boolean firstPulley = firstEndpoint.isSuspendedPulley();
+        boolean secondPulley = secondEndpoint.isSuspendedPulley();
+
+        if (!canAcceptConnection(level, firstEndpoint)) {
             return false;
         }
 
-        // -----------------------------------------------------
-        // ПРОВЕРКА НАПРАВЛЕНИЯ ШКИВОВ
-        // -----------------------------------------------------
+        if (!canAcceptConnection(level, secondEndpoint)) {
+            return false;
+        }
 
-        if (!isPulleyConnectionAllowed(
-                level,
-                firstEndpoint,
-                secondEndpoint
+        // Обычные блочные шкивы сохраняют проверку направления.
+        if (!firstPulley && !isPulleyConnectionAllowed(
+                level, firstEndpoint, secondEndpoint
         )) {
             return false;
         }
 
-        if (!isPulleyConnectionAllowed(
-                level,
-                secondEndpoint,
-                firstEndpoint
+        if (!secondPulley && !isPulleyConnectionAllowed(
+                level, secondEndpoint, firstEndpoint
         )) {
             return false;
         }
-
-        // -----------------------------------------------------
-        // ПРОВЕРКА ДЛИНЫ
-        // -----------------------------------------------------
 
         double distance = distanceBetween(
                 level,
@@ -1303,26 +1346,25 @@ public final class RopeConnectionsSavedData extends SavedData {
             return false;
         }
 
-        // -----------------------------------------------------
-        // СОЗДАНИЕ СОЕДИНЕНИЯ
-        // -----------------------------------------------------
-
         UUID id = UUID.randomUUID();
 
-        RopeSyncPayload.Link link =
-                new RopeSyncPayload.Link(
-                        firstEndpoint,
-                        secondEndpoint
-                );
+        RopeSyncPayload.Link link = new RopeSyncPayload.Link(
+                firstEndpoint,
+                secondEndpoint
+        );
 
         links.put(id, link);
 
-        indexEndpoint(first, id);
-        indexEndpoint(second, id);
+        // Виртуальная точка не должна попадать в индекс BlockPos.
+        if (!firstPulley) {
+            indexEndpoint(firstEndpoint.storagePos(), id);
+            setRopeFlag(level, firstEndpoint.storagePos(), true);
+        }
 
-        // ROPE включён, пока существует хотя бы одно соединение.
-        setRopeFlag(level, first, true);
-        setRopeFlag(level, second, true);
+        if (!secondPulley) {
+            indexEndpoint(secondEndpoint.storagePos(), id);
+            setRopeFlag(level, secondEndpoint.storagePos(), true);
+        }
 
         setDirty();
 
@@ -1333,10 +1375,8 @@ public final class RopeConnectionsSavedData extends SavedData {
         System.out.println(
                 "[ROPE] Connection created"
                         + " id=" + id
-                        + " first=" + first
-                        + " second=" + second
-                        + " firstCount=" + getConnectionCount(first)
-                        + " secondCount=" + getConnectionCount(second)
+                        + " first=" + firstEndpoint
+                        + " second=" + secondEndpoint
                         + " distance=" + distance
         );
 
@@ -1492,6 +1532,9 @@ public final class RopeConnectionsSavedData extends SavedData {
             ServerLevel level,
             RopeSyncPayload.Endpoint endpoint
     ) {
+        if (endpoint.isSuspendedPulley()) {
+            return null;
+        }
         if (endpoint.shipUuid() == null) {
             return level.getBlockState(endpoint.storagePos());
         }
@@ -1687,7 +1730,9 @@ public final class RopeConnectionsSavedData extends SavedData {
         // Оба конца находятся на одном корабле.
         // Достаточно локальных координат: поворот корабля
         // не меняет расстояние между этими точками.
-        if (first.shipUuid() != null
+        if (!first.isSuspendedPulley()
+                && !second.isSuspendedPulley()
+                && first.shipUuid() != null
                 && first.shipUuid().equals(second.shipUuid())) {
 
             return Vec3.atCenterOf(first.localPos())
@@ -1711,6 +1756,12 @@ public final class RopeConnectionsSavedData extends SavedData {
             ServerLevel level,
             RopeSyncPayload.Endpoint endpoint
     ) {
+        if (endpoint.isSuspendedPulley()) {
+            return resolveSuspendedPulleyPosition(
+                    level,
+                    endpoint.pulleyId()
+            );
+        }
         // Обычный мир.
         if (endpoint.shipUuid() == null) {
             return Vec3.atCenterOf(endpoint.storagePos());
@@ -1739,7 +1790,37 @@ public final class RopeConnectionsSavedData extends SavedData {
                 Vec3.atCenterOf(endpoint.localPos())
         );
     }
+    private static Vec3 resolveSuspendedPulleyPosition(
+            ServerLevel level,
+            UUID pulleyId
+    ) {
+        RopeConnectionsSavedData data = get(level);
 
+        StoredPulley pulley = data.pulleyAttachments.get(pulleyId);
+
+        if (pulley == null) {
+            return null;
+        }
+
+        RopeSyncPayload.Link carrier = data.links.get(
+                pulley.carrierLinkId()
+        );
+
+        if (carrier == null) {
+            return null;
+        }
+
+        RopeCurve curve = buildSuspendedPulleyCurve(
+                level,
+                carrier
+        );
+
+        if (curve == null) {
+            return null;
+        }
+
+        return curve.pointAtParameter(pulley.parameter());
+    }
     private static boolean isRopeAnchor(BlockState state) {
         return state != null && RopeAnchorSupport.isAnchor(state);
     }
