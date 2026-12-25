@@ -121,7 +121,13 @@ public final class RopeStrandRenderer {
         if (jointQuads.isEmpty() || segmentQuads.isEmpty()) {
             return;
         }
+        BakedModel pulleyModel =
+                minecraft.getModelManager().getModel(
+                        RopeModelRegistration.ROPE_PULLEY_MODEL
+                );
 
+        List<BakedQuad> pulleyQuads =
+                collectQuads(pulleyModel);
         // -----------------------------------------------------
         // RENDER CONTEXT
         // -----------------------------------------------------
@@ -309,13 +315,200 @@ public final class RopeStrandRenderer {
 
             rendered = true;
         }
+        if (!pulleyQuads.isEmpty()) {
 
+            rendered |= renderPulleyAttachments(
+                    level,
+                    links,
+                    pulleyQuads,
+                    ropeConsumer,
+                    poseStack,
+                    cameraPosition,
+                    partialTick
+            );
+        }
         if (rendered) {
             buffers.endBatch(ROPE_RENDER_TYPE);
         }
     }
 
+    private static RopeSyncPayload.Link findCarrierLink(
+            List<RopeSyncPayload.Link> links,
+            RopePulleySyncPayload.Attachment attachment
+    ) {
+        for (RopeSyncPayload.Link link : links) {
 
+            boolean direct =
+                    link.first().equals(attachment.first())
+                            && link.second().equals(attachment.second());
+
+            boolean reversed =
+                    link.first().equals(attachment.second())
+                            && link.second().equals(attachment.first());
+
+            if (direct || reversed) {
+                return link;
+            }
+        }
+
+        return null;
+    }
+
+
+    private static boolean renderPulleyAttachments(
+            ClientLevel level,
+            List<RopeSyncPayload.Link> links,
+            List<BakedQuad> pulleyQuads,
+            VertexConsumer consumer,
+            PoseStack poseStack,
+            Vec3 cameraPosition,
+            float partialTick
+    ) {
+        boolean rendered = false;
+
+        for (RopePulleySyncPayload.Attachment attachment
+                : ClientRopePulleys.get()) {
+
+            RopeSyncPayload.Link link = findCarrierLink(
+                    links,
+                    attachment
+            );
+
+            if (link == null) {
+                continue;
+            }
+
+            float slack = ClientRopeConnections.getRenderSlack(link);
+
+            Vec3 start = resolveEndpoint(
+                    level,
+                    link.first(),
+                    link.second(),
+                    partialTick
+            );
+
+            Vec3 end = resolveEndpoint(
+                    level,
+                    link.second(),
+                    link.first(),
+                    partialTick
+            );
+
+            if (start == null || end == null) {
+                continue;
+            }
+
+            if (start.distanceToSqr(cameraPosition)
+                    > MAX_RENDER_DISTANCE_SQR
+                    && end.distanceToSqr(cameraPosition)
+                    > MAX_RENDER_DISTANCE_SQR) {
+                continue;
+            }
+
+            boolean bothWorld =
+                    link.first().shipUuid() == null
+                            && link.second().shipUuid() == null;
+
+            ShipEntity ropeShip = findSharedShip(level, link);
+
+            BlockState firstState = resolveEndpointState(
+                    level,
+                    link.first()
+            );
+
+            BlockState secondState = resolveEndpointState(
+                    level,
+                    link.second()
+            );
+
+            if (!isRopeAnchor(firstState)
+                    || !isRopeAnchor(secondState)) {
+                continue;
+            }
+
+            Vec3 curveStart = start;
+            Vec3 curveEnd = end;
+
+            BlockGetter collisionBlocks = null;
+
+            // Канат между двумя точками одного корабля
+            // строим в локальном пространстве корабля.
+            if (ropeShip != null && ropeShip.getPlot() != null) {
+
+                firstState = ropeShip.getShipBlockState(
+                        link.first().localPos()
+                );
+
+                secondState = ropeShip.getShipBlockState(
+                        link.second().localPos()
+                );
+
+                if (!isRopeAnchor(firstState)
+                        || !isRopeAnchor(secondState)) {
+                    continue;
+                }
+
+                Vec3 firstLocal = Vec3.atCenterOf(
+                        link.first().localPos()
+                );
+
+                Vec3 secondLocal = Vec3.atCenterOf(
+                        link.second().localPos()
+                );
+
+                Vec3 direction = secondLocal.subtract(firstLocal);
+
+                curveStart = firstLocal.add(
+                        getAttachmentOffset(firstState, direction)
+                );
+
+                curveEnd = secondLocal.add(
+                        getAttachmentOffset(
+                                secondState,
+                                direction.scale(-1.0)
+                        )
+                );
+
+                if (slack > 0.001f) {
+                    collisionBlocks = new ShipBlockGetter(ropeShip);
+                }
+
+            } else if (bothWorld && slack > 0.001f) {
+
+                collisionBlocks = level;
+            }
+
+            Vec3 sagDirection = getSagDirection(
+                    curveStart,
+                    curveEnd,
+                    firstState,
+                    secondState
+            );
+
+            ShipEntity lightShip = resolveLightShip(level, link);
+
+            RopeMeshRenderer.renderPulley(
+                    level,
+                    lightShip,
+                    pulleyQuads,
+                    consumer,
+                    poseStack,
+                    curveStart,
+                    curveEnd,
+                    cameraPosition,
+                    slack,
+                    sagDirection,
+                    collisionBlocks,
+                    ropeShip,
+                    partialTick,
+                    attachment.parameter()
+            );
+
+            rendered = true;
+        }
+
+        return rendered;
+    }
     // =========================================================
     // MODEL QUADS
     // =========================================================

@@ -337,6 +337,112 @@ final class RopeMeshRenderer {
             }
         }
     }
+    static void renderPulley(
+            ClientLevel level,
+            ShipEntity lightShip,
+            List<BakedQuad> pulleyQuads,
+            VertexConsumer consumer,
+            PoseStack poseStack,
+            Vec3 start,
+            Vec3 end,
+            Vec3 camera,
+            float slackAmount,
+            Vec3 sagDirection,
+            BlockGetter collisionBlocks,
+            ShipEntity renderShip,
+            float partialTick,
+            float parameter
+    ) {
+        if (pulleyQuads.isEmpty()) {
+            return;
+        }
+
+        double distance = start.distanceTo(end);
+
+        if (distance < 0.001) {
+            return;
+        }
+
+        double maxSag = Math.min(
+                1.25,
+                distance * 0.16
+        );
+
+        double sag = maxSag
+                * Math.max(0.0f, Math.min(1.0f, slackAmount));
+
+        RopeCurve curve = new RopeCurve(
+                start,
+                end,
+                sag,
+                sagDirection,
+                collisionBlocks,
+                renderShip,
+                partialTick
+        );
+
+        RopeFrameCache frameCache =
+                new RopeFrameCache(curve);
+
+        double pulleyDistance = curve.distanceAtParameter(
+                Math.max(0.0, Math.min(1.0, parameter))
+        );
+
+        Vec3 pulleyPosition = curve.pointAtParameter(parameter);
+
+        Quaternionf rotation =
+                frameCache.rotationAtDistance(pulleyDistance);
+
+// Разворачиваем модель на 90 градусов вокруг её локальной Y.
+// Теперь локальная Z направлена вдоль несущего каната,
+// а боковые пластины остаются по сторонам шкива.
+        Quaternionf pulleyRotation = new Quaternionf(rotation)
+                .rotateY((float) (Math.PI / 2.0));
+
+        poseStack.pushPose();
+
+        poseStack.translate(
+                pulleyPosition.x - camera.x,
+                pulleyPosition.y - camera.y,
+                pulleyPosition.z - camera.z
+        );
+
+        // Локальная ось X модели направляется
+        // точно вдоль касательной несущего каната.
+        poseStack.mulPose(pulleyRotation);
+
+        // Точка прохода каната в модели:
+        // X = 8, Y = 4.5, Z = 8 пикселей.
+        poseStack.translate(
+                -8.0 / 16.0,
+                -4.5 / 16.0,
+                -8.0 / 16.0
+        );
+
+        PoseStack.Pose pose = poseStack.last();
+
+        int packedLight = RopeLighting.getPackedLight(
+                level,
+                lightShip,
+                pulleyPosition
+        );
+
+        for (BakedQuad quad : pulleyQuads) {
+
+            consumer.putBulkData(
+                    pose,
+                    quad,
+                    1.0f,
+                    1.0f,
+                    1.0f,
+                    1.0f,
+                    packedLight,
+                    OverlayTexture.NO_OVERLAY
+            );
+        }
+
+        poseStack.popPose();
+    }
     private static void emitBentVertex(
             ClientLevel level,
             ShipEntity lightShip,

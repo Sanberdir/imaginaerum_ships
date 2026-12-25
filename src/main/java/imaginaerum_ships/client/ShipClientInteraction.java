@@ -9,8 +9,11 @@ import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.ShipBl
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.breaking.ShipBreakPayload;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.breaking.ShipPicker;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.place.ShipPlacePayload;
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.rope.RopePulleyPlacePayload;
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.rope.RopePulleyPlacement;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.rope.ShipMastWrapPayload;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.rope.ShipRopeDetachPayload;
+import imaginaerum_ships.common.init.item.InitItemsShips;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
@@ -142,7 +145,38 @@ public final class ShipClientInteraction {
         if (player == null || mc.level == null) {
             return;
         }
+// =====================================================
+// PULLEY ITEM — УСТАНОВКА НА СУЩЕСТВУЮЩИЙ КАНАТ
+// =====================================================
 
+        if (event.isUseItem()
+                && event.getHand() == InteractionHand.MAIN_HAND
+                && player.getMainHandItem().is(InitItemsShips.PULLEY.get())) {
+
+            RopePulleyPlacement.Hit ropeHit =
+                    RopePulleyPlacement.findNearest(
+                            mc.level,
+                            player
+                    );
+
+            if (ropeHit != null) {
+
+                System.out.println(
+                        "[SHIP ROPE PULLEY CLIENT] Sending placement"
+                                + " parameter=" + ropeHit.parameter()
+                                + " point=" + ropeHit.position()
+                );
+
+                PacketDistributor.sendToServer(
+                        new RopePulleyPlacePayload()
+                );
+
+                event.setSwingHand(true);
+                event.setCanceled(true);
+
+                return;
+            }
+        }
         // =====================================================
         // SHIFT + LEFT CLICK — СНЯТИЕ КАНАТА
         // =====================================================

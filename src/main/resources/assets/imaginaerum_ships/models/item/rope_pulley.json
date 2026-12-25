@@ -1,0 +1,59 @@
+{
+	"format_version": "26.3",
+	"credit": "Made with Blockbench",
+	"textures": {
+		"79": "imaginaerum_ships:block/pulley_side",
+		"81": "imaginaerum_ships:block/rope_pulley",
+		"particle": "imaginaerum_ships:block/pulley_side"
+	},
+	"elements": [
+		{
+			"from": [5.5, 2, 5.5],
+			"to": [10.5, 7, 10.5],
+			"rotation": {"angle": 0, "axis": "y", "origin": [8, 4.5, 8]},
+			"faces": {
+				"north": {"uv": [0, 1, 5, 6], "rotation": 90, "texture": "#81"},
+				"east": {"uv": [0, 6, 5, 11], "texture": "#81"},
+				"south": {"uv": [0, 1, 5, 6], "rotation": 90, "texture": "#81"},
+				"west": {"uv": [0, 1, 5, 6], "texture": "#81"},
+				"up": {"uv": [0, 1, 5, 6], "rotation": 270, "texture": "#81"},
+				"down": {"uv": [0, 1, 5, 6], "rotation": 90, "texture": "#81"}
+			}
+		},
+		{
+			"from": [3.5, 1, 4.5],
+			"to": [5.5, 8, 11.5],
+			"rotation": {"angle": 0, "axis": "y", "origin": [8, 4.5, 8]},
+			"faces": {
+				"north": {"uv": [0, 7, 2, 14], "texture": "#79"},
+				"east": {"uv": [0, 0, 7, 7], "texture": "#79"},
+				"south": {"uv": [0, 7, 2, 14], "texture": "#79"},
+				"west": {"uv": [0, 0, 7, 7], "texture": "#79"},
+				"up": {"uv": [0, 14, 7, 16], "rotation": 270, "texture": "#79"},
+				"down": {"uv": [0, 14, 7, 16], "rotation": 90, "texture": "#79"}
+			}
+		},
+		{
+			"from": [10.5, 1, 4.5],
+			"to": [12.5, 8, 11.5],
+			"rotation": {"angle": 0, "axis": "y", "origin": [8, 4.5, 8]},
+			"faces": {
+				"north": {"uv": [0, 7, 2, 14], "texture": "#79"},
+				"east": {"uv": [0, 0, 7, 7], "texture": "#79"},
+				"south": {"uv": [0, 7, 2, 14], "texture": "#79"},
+				"west": {"uv": [0, 0, 7, 7], "texture": "#79"},
+				"up": {"uv": [0, 14, 7, 16], "rotation": 270, "texture": "#79"},
+				"down": {"uv": [0, 14, 7, 16], "rotation": 90, "texture": "#79"}
+			}
+		}
+	],
+	"groups": [
+		{
+			"name": "Шкиф подвешеный к бревну 8x8",
+			"origin": [8, 4.5, 8],
+			"scope": 0,
+			"color": 0,
+			"children": [0, 1, 2]
+		}
+	]
+}

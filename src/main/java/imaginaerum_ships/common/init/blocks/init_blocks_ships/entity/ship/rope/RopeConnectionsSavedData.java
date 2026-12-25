@@ -3,6 +3,7 @@ package imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.rope;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.custom.KxentBlock;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.custom.MastBlock;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.custom.PulleyBlock;
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.ShipBlockGetter;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.ShipEntity;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.plot.ShipPlot;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.plot.ShipPlotManager;
@@ -15,7 +16,9 @@ import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.RotatedPillarBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.saveddata.SavedData;
 
@@ -30,12 +33,26 @@ public final class RopeConnectionsSavedData extends SavedData {
             "imaginaerum_ship_rope_connections";
     public static final double MAX_TAUT_LENGTH = 13.0;
     public static final double MAX_SLACK_LENGTH = 15.0;
+    private static final double MIN_SUSPENDED_PULLEY_SPACING =
+            9.0 / 16.0;
     private static final SavedData.Factory<RopeConnectionsSavedData> FACTORY =
             new SavedData.Factory<>(
                     RopeConnectionsSavedData::new,
                     RopeConnectionsSavedData::load
             );
+    private final Map<UUID, StoredPulley> pulleyAttachments =
+            new LinkedHashMap<>();
 
+    private record StoredPulley(
+            UUID id,
+            UUID carrierLinkId,
+            float parameter
+    ) {}
+
+    public record LinkEntry(
+            UUID id,
+            RopeSyncPayload.Link link
+    ) {}
     private final Map<UUID, RopeSyncPayload.Link> links =
             new LinkedHashMap<>();
 
@@ -58,6 +75,468 @@ public final class RopeConnectionsSavedData extends SavedData {
         return data;
     }
 
+    public List<LinkEntry> getLinkEntriesSnapshot() {
+        List<LinkEntry> result = new ArrayList<>();
+
+        for (Map.Entry<UUID, RopeSyncPayload.Link> entry : links.entrySet()) {
+            result.add(new LinkEntry(entry.getKey(), entry.getValue()));
+        }
+
+        return List.copyOf(result);
+    }
+    public boolean addSuspendedPulley(
+            ServerLevel level,
+            UUID carrierLinkId,
+            float parameter
+    ) {
+        RopeSyncPayload.Link carrier = links.get(carrierLinkId);
+
+        if (carrier == null || !Float.isFinite(parameter)) {
+            return false;
+        }
+
+        parameter = Math.max(
+                0.01f,
+                Math.min(0.99f, parameter)
+        );
+
+        // -----------------------------------------------------
+        // СТРОИМ РЕАЛЬНУЮ КРИВУЮ НЕСУЩЕГО КАНАТА
+        // -----------------------------------------------------
+
+        RopeCurve curve = buildSuspendedPulleyCurve(
+                level,
+                carrier
+        );
+
+        if (curve == null) {
+            return false;
+        }
+
+        double newDistance = curve.distanceAtParameter(parameter);
+
+        double totalLength = curve.distanceAtParameter(1.0);
+
+        // -----------------------------------------------------
+        // ПРОВЕРЯЕМ РАССТОЯНИЕ ДО КОНЦЕВ КАНАТА
+        // -----------------------------------------------------
+
+        BlockState firstState = getEndpointState(
+                level,
+                carrier.first()
+        );
+
+        BlockState secondState = getEndpointState(
+                level,
+                carrier.second()
+        );
+
+        // Не допускаем пересечения с обычным PulleyBlock,
+        // если он является одним из концов каната.
+        if (firstState == null || secondState == null) {
+            return false;
+        }
+
+        if (firstState.getBlock() instanceof PulleyBlock
+                && newDistance < MIN_SUSPENDED_PULLEY_SPACING) {
+
+            System.out.println(
+                    "[ROPE PULLEY] Too close to first pulley endpoint"
+                            + " distance=" + newDistance
+            );
+
+            return false;
+        }
+
+        if (secondState.getBlock() instanceof PulleyBlock
+                && totalLength - newDistance
+                < MIN_SUSPENDED_PULLEY_SPACING) {
+
+            System.out.println(
+                    "[ROPE PULLEY] Too close to second pulley endpoint"
+                            + " distance=" + (totalLength - newDistance)
+            );
+
+            return false;
+        }
+
+        // -----------------------------------------------------
+        // ПРОВЕРЯЕМ ДРУГИЕ ПОДВЕСНЫЕ ШКИВЫ
+        // -----------------------------------------------------
+
+        for (StoredPulley existing : pulleyAttachments.values()) {
+
+            // Учитываем только шкивы на этом же соединении.
+            if (!existing.carrierLinkId().equals(carrierLinkId)) {
+                continue;
+            }
+
+            double existingDistance = curve.distanceAtParameter(
+                    existing.parameter()
+            );
+
+            double separation = Math.abs(
+                    newDistance - existingDistance
+            );
+
+            if (separation < MIN_SUSPENDED_PULLEY_SPACING) {
+
+                System.out.println(
+                        "[ROPE PULLEY] Placement rejected: too close"
+                                + " carrier=" + carrierLinkId
+                                + " existing=" + existing.id()
+                                + " separation=" + separation
+                                + " minimum=" + MIN_SUSPENDED_PULLEY_SPACING
+                );
+
+                return false;
+            }
+        }
+
+        // -----------------------------------------------------
+        // СОХРАНЯЕМ ШКИВ
+        // -----------------------------------------------------
+
+        UUID id = UUID.randomUUID();
+
+        pulleyAttachments.put(
+                id,
+                new StoredPulley(
+                        id,
+                        carrierLinkId,
+                        parameter
+                )
+        );
+
+        setDirty();
+
+        syncPulleyAttachments(level);
+
+        System.out.println(
+                "[ROPE PULLEY] Attached"
+                        + " pulley=" + id
+                        + " carrier=" + carrierLinkId
+                        + " parameter=" + parameter
+                        + " distance=" + newDistance
+        );
+
+        return true;
+    }
+    private static RopeCurve buildSuspendedPulleyCurve(
+            ServerLevel level,
+            RopeSyncPayload.Link link
+    ) {
+        RopeSyncPayload.Endpoint first = link.first();
+        RopeSyncPayload.Endpoint second = link.second();
+
+        ShipEntity firstShip = findEndpointShip(level, first);
+        ShipEntity secondShip = findEndpointShip(level, second);
+
+        if (first.shipUuid() != null && firstShip == null) {
+            return null;
+        }
+
+        if (second.shipUuid() != null && secondShip == null) {
+            return null;
+        }
+
+        BlockState firstState = getEndpointState(level, first);
+        BlockState secondState = getEndpointState(level, second);
+
+        if (!isRopeAnchor(firstState)
+                || !isRopeAnchor(secondState)) {
+            return null;
+        }
+
+        boolean sameShip =
+                first.shipUuid() != null
+                        && first.shipUuid().equals(second.shipUuid());
+
+        Vec3 start;
+        Vec3 end;
+
+        ShipEntity renderShip = null;
+        BlockGetter collisionBlocks = null;
+
+        // -----------------------------------------------------
+        // ОБА КОНЦА НА ОДНОМ КОРАБЛЕ
+        // -----------------------------------------------------
+
+        if (sameShip) {
+
+            if (firstShip == null) {
+                return null;
+            }
+
+            renderShip = firstShip;
+
+            Vec3 firstLocal = Vec3.atCenterOf(first.localPos());
+            Vec3 secondLocal = Vec3.atCenterOf(second.localPos());
+
+            Vec3 direction = secondLocal.subtract(firstLocal);
+
+            start = firstLocal.add(
+                    getSuspendedPulleyAttachmentOffset(
+                            firstState,
+                            direction
+                    )
+            );
+
+            end = secondLocal.add(
+                    getSuspendedPulleyAttachmentOffset(
+                            secondState,
+                            direction.scale(-1.0)
+                    )
+            );
+
+            if (link.slack() > 0.001f) {
+                collisionBlocks = new ShipBlockGetter(firstShip);
+            }
+        }
+
+        // -----------------------------------------------------
+        // МИРОВЫЕ КООРДИНАТЫ
+        // -----------------------------------------------------
+
+        else {
+
+            Vec3 firstCenter = resolveWorldPosition(level, first);
+            Vec3 secondCenter = resolveWorldPosition(level, second);
+
+            if (firstCenter == null || secondCenter == null) {
+                return null;
+            }
+
+            Vec3 worldDirection = secondCenter.subtract(firstCenter);
+
+            Vec3 firstDirection = firstShip == null
+                    ? worldDirection
+                    : firstShip.worldToLocal(secondCenter)
+                    .subtract(firstShip.worldToLocal(firstCenter));
+
+            Vec3 secondDirection = secondShip == null
+                    ? worldDirection.scale(-1.0)
+                    : secondShip.worldToLocal(firstCenter)
+                    .subtract(secondShip.worldToLocal(secondCenter));
+
+            start = resolveWorldPosition(
+                    level,
+                    first,
+                    getSuspendedPulleyAttachmentOffset(
+                            firstState,
+                            firstDirection
+                    )
+            );
+
+            end = resolveWorldPosition(
+                    level,
+                    second,
+                    getSuspendedPulleyAttachmentOffset(
+                            secondState,
+                            secondDirection
+                    )
+            );
+
+            if (first.shipUuid() == null
+                    && second.shipUuid() == null
+                    && link.slack() > 0.001f) {
+
+                collisionBlocks = level;
+            }
+        }
+
+        // -----------------------------------------------------
+        // ПРОВЕРКА ДЛИНЫ
+        // -----------------------------------------------------
+
+        Vec3 line = end.subtract(start);
+
+        double distance = line.length();
+
+        if (distance < 0.001) {
+            return null;
+        }
+
+        double sag = Math.min(
+                1.25,
+                distance * 0.16
+        ) * link.slack();
+
+        Vec3 sagDirection = getSuspendedPulleySagDirection(line);
+
+        return new RopeCurve(
+                start,
+                end,
+                sag,
+                sagDirection,
+                collisionBlocks,
+                renderShip,
+                1.0f
+        );
+    }
+    private static Vec3 resolveWorldPosition(
+            ServerLevel level,
+            RopeSyncPayload.Endpoint endpoint,
+            Vec3 offset
+    ) {
+        // Обычный мир.
+        if (endpoint.shipUuid() == null) {
+            return Vec3.atCenterOf(endpoint.storagePos()).add(offset);
+        }
+
+        // Конец находится на корабле.
+        ShipPlot plot = ShipPlotManager.findPlot(
+                level,
+                endpoint.storagePos().getX() + 0.5,
+                endpoint.storagePos().getZ() + 0.5
+        );
+
+        if (plot == null) {
+            return null;
+        }
+
+        ShipEntity ship = plot.getShip();
+
+        if (ship == null
+                || ship.isRemoved()
+                || !ship.getUUID().equals(endpoint.shipUuid())) {
+            return null;
+        }
+
+        // Смещение добавляем в локальных координатах корабля
+        // до преобразования в мировые.
+        return ship.localToWorld(
+                Vec3.atCenterOf(endpoint.localPos()).add(offset)
+        );
+    }
+    private RopePulleySyncPayload createPulleySnapshot() {
+        List<RopePulleySyncPayload.Attachment> result =
+                new ArrayList<>();
+
+        for (StoredPulley pulley : pulleyAttachments.values()) {
+
+            RopeSyncPayload.Link carrier =
+                    links.get(pulley.carrierLinkId());
+
+            if (carrier == null) {
+                continue;
+            }
+
+            result.add(
+                    new RopePulleySyncPayload.Attachment(
+                            pulley.id(),
+                            carrier.first(),
+                            carrier.second(),
+                            pulley.parameter()
+                    )
+            );
+        }
+
+        return new RopePulleySyncPayload(result);
+    }
+    private static Vec3 getSuspendedPulleyAttachmentOffset(
+            BlockState state,
+            Vec3 direction
+    ) {
+        if (state.getBlock() instanceof KxentBlock) {
+
+            Direction facing = state.getValue(KxentBlock.FACING);
+
+            return new Vec3(
+                    facing.getStepX(),
+                    facing.getStepY(),
+                    facing.getStepZ()
+            ).scale(0.025);
+        }
+
+        if (state.getBlock() instanceof PulleyBlock) {
+
+            Direction facing = state.getValue(PulleyBlock.FACING);
+
+            return new Vec3(
+                    -facing.getStepX(),
+                    -facing.getStepY(),
+                    -facing.getStepZ()
+            ).scale(3.5 / 16.0);
+        }
+
+        if (state.getBlock() instanceof MastBlock) {
+
+            Direction.Axis axis =
+                    state.getValue(RotatedPillarBlock.AXIS);
+
+            double x = direction.x;
+            double y = direction.y;
+            double z = direction.z;
+
+            return switch (axis) {
+
+                case X -> {
+                    if (Math.abs(y) >= Math.abs(z)) {
+                        yield new Vec3(0, y >= 0 ? 0.25 : -0.25, 0);
+                    }
+
+                    yield new Vec3(0, 0, z >= 0 ? 0.25 : -0.25);
+                }
+
+                case Y -> {
+                    if (Math.abs(x) >= Math.abs(z)) {
+                        yield new Vec3(x >= 0 ? 0.25 : -0.25, 0, 0);
+                    }
+
+                    yield new Vec3(0, 0, z >= 0 ? 0.25 : -0.25);
+                }
+
+                case Z -> {
+                    if (Math.abs(x) >= Math.abs(y)) {
+                        yield new Vec3(x >= 0 ? 0.25 : -0.25, 0, 0);
+                    }
+
+                    yield new Vec3(0, y >= 0 ? 0.25 : -0.25, 0);
+                }
+            };
+        }
+
+        return Vec3.ZERO;
+    }
+
+
+    private static Vec3 getSuspendedPulleySagDirection(Vec3 line) {
+
+        if (line.lengthSqr() < 0.000001) {
+            return new Vec3(0, -1, 0);
+        }
+
+        Vec3 axis = line.normalize();
+
+        Vec3 gravity = new Vec3(0, -1, 0);
+
+        Vec3 perpendicular = gravity.subtract(
+                axis.scale(gravity.dot(axis))
+        );
+
+        if (perpendicular.lengthSqr() > 0.0001) {
+            return perpendicular.normalize();
+        }
+
+        Vec3 reference = Math.abs(axis.x) < 0.9
+                ? new Vec3(1, 0, 0)
+                : new Vec3(0, 0, 1);
+
+        return reference.subtract(
+                axis.scale(reference.dot(axis))
+        ).normalize();
+    }
+    private void syncPulleyAttachments(ServerLevel level) {
+        RopePulleySyncPayload payload = createPulleySnapshot();
+
+        for (ServerPlayer player : level.players()) {
+            net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(
+                    player,
+                    payload
+            );
+        }
+    }
     // ---------------------------------------------------------
     // LOAD / SAVE
     // ---------------------------------------------------------
@@ -138,7 +617,47 @@ public final class RopeConnectionsSavedData extends SavedData {
             data.indexEndpoint(first.storagePos(), id);
             data.indexEndpoint(second.storagePos(), id);
         }
+        ListTag pulleyList = tag.getList(
+                "PulleyAttachments",
+                Tag.TAG_COMPOUND
+        );
 
+        for (int i = 0; i < pulleyList.size(); i++) {
+
+            CompoundTag entry = pulleyList.getCompound(i);
+
+            if (!entry.hasUUID("Id")
+                    || !entry.hasUUID("Carrier")) {
+                continue;
+            }
+
+            UUID id = entry.getUUID("Id");
+            UUID carrierId = entry.getUUID("Carrier");
+
+            if (!data.links.containsKey(carrierId)) {
+                continue;
+            }
+
+            float parameter = entry.getFloat("Parameter");
+
+            if (!Float.isFinite(parameter)) {
+                continue;
+            }
+
+            parameter = Math.max(
+                    0.01f,
+                    Math.min(0.99f, parameter)
+            );
+
+            data.pulleyAttachments.put(
+                    id,
+                    new StoredPulley(
+                            id,
+                            carrierId,
+                            parameter
+                    )
+            );
+        }
         return data;
     }
 
@@ -253,7 +772,20 @@ public final class RopeConnectionsSavedData extends SavedData {
         }
 
         tag.put("Links", list);
+        ListTag pulleyList = new ListTag();
 
+        for (StoredPulley pulley : pulleyAttachments.values()) {
+
+            CompoundTag entry = new CompoundTag();
+
+            entry.putUUID("Id", pulley.id());
+            entry.putUUID("Carrier", pulley.carrierLinkId());
+            entry.putFloat("Parameter", pulley.parameter());
+
+            pulleyList.add(entry);
+        }
+
+        tag.put("PulleyAttachments", pulleyList);
         return tag;
     }
 
@@ -561,7 +1093,9 @@ public final class RopeConnectionsSavedData extends SavedData {
             UUID id
     ) {
         RopeSyncPayload.Link link = links.remove(id);
-
+        pulleyAttachments.values().removeIf(
+                pulley -> pulley.carrierLinkId().equals(id)
+        );
         if (link == null) {
             return false;
         }
@@ -572,7 +1106,9 @@ public final class RopeConnectionsSavedData extends SavedData {
         // Удаляем только конкретное соединение из индексов.
         unindexEndpoint(firstPos, id);
         unindexEndpoint(secondPos, id);
-
+        boolean removedPulleys = pulleyAttachments.values().removeIf(
+                pulley -> pulley.carrierLinkId().equals(id)
+        );
         // Сбрасываем ROPE только тогда, когда соединений больше нет.
         if (!isConnected(firstPos)) {
             setRopeFlag(level, firstPos, false);
@@ -1370,10 +1906,22 @@ public final class RopeConnectionsSavedData extends SavedData {
 
     public void sync(ServerLevel level) {
 
-        RopeSyncPayload payload = createSnapshot();
+        RopeSyncPayload ropePayload = createSnapshot();
+
+        RopePulleySyncPayload pulleyPayload =
+                createPulleySnapshot();
 
         for (ServerPlayer player : level.players()) {
-            PacketDistributor.sendToPlayer(player, payload);
+
+            PacketDistributor.sendToPlayer(
+                    player,
+                    ropePayload
+            );
+
+            PacketDistributor.sendToPlayer(
+                    player,
+                    pulleyPayload
+            );
         }
     }
 
@@ -1382,6 +1930,11 @@ public final class RopeConnectionsSavedData extends SavedData {
         PacketDistributor.sendToPlayer(
                 player,
                 createSnapshot()
+        );
+
+        PacketDistributor.sendToPlayer(
+                player,
+                createPulleySnapshot()
         );
     }
 }

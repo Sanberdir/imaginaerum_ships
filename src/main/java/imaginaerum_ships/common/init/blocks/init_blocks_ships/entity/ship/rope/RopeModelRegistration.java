@@ -32,7 +32,13 @@ public final class RopeModelRegistration {
                             "item/rope_segment"
                     )
             );
-
+    public static final ModelResourceLocation ROPE_PULLEY_MODEL =
+            ModelResourceLocation.standalone(
+                    ResourceLocation.fromNamespaceAndPath(
+                            ImaginaerumShips.MOD_ID,
+                            "item/rope_pulley"
+                    )
+            );
     private RopeModelRegistration() {}
 
     @SubscribeEvent
@@ -41,7 +47,7 @@ public final class RopeModelRegistration {
     ) {
         event.register(ROPE_JOINT_MODEL);
         event.register(ROPE_SEGMENT_MODEL);
-
+        event.register(ROPE_PULLEY_MODEL);
         System.out.println("[SHIP ROPE] Registered joint and segment models");
     }
 }
