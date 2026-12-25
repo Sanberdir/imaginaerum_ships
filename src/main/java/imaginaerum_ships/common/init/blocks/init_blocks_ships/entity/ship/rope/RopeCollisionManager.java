@@ -19,11 +19,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.List;
-import java.util.Map;
-import java.util.WeakHashMap;
+import java.util.*;
 
 public final class RopeCollisionManager {
 
@@ -464,7 +460,11 @@ public final class RopeCollisionManager {
     private static ResolvedEndpoint resolveEndpoint(
             Level level,
             RopeSyncPayload.Endpoint endpoint,
-            RopeSyncPayload.Endpoint otherEndpoint) {
+            RopeSyncPayload.Endpoint otherEndpoint
+    ) {
+        // Подвесной шкив — виртуальная точка на другом канате.
+        if (endpoint.isSuspendedPulley())
+            return resolveSuspendedPulley(level, endpoint);
 
         Vec3 otherWorldPosition = resolveEndpointCenter(level, otherEndpoint);
         if (otherWorldPosition == null) return null;
@@ -493,12 +493,130 @@ public final class RopeCollisionManager {
 
         return new ResolvedEndpoint(null, worldPosition, state);
     }
+    private static ResolvedEndpoint resolveSuspendedPulley(
+            Level level,
+            RopeSyncPayload.Endpoint endpoint
+    ) {
+        if (!endpoint.isSuspendedPulley()) return null;
 
+        UUID pulleyId = endpoint.pulleyId();
+        RopeSyncPayload.Link carrier = null;
+        float parameter = Float.NaN;
+
+        // Сервер: получаем несущий канат из SavedData.
+        if (level instanceof ServerLevel serverLevel) {
+            RopeConnectionsSavedData data = RopeConnectionsSavedData.get(serverLevel);
+
+            for (RopeConnectionsSavedData.SuspendedPulleyEntry pulley
+                    : data.getSuspendedPulleyEntriesSnapshot()) {
+
+                if (!pulley.id().equals(pulleyId)) continue;
+
+                carrier = data.getLink(pulley.carrierLinkId());
+                parameter = pulley.parameter();
+                break;
+            }
+        } else {
+            // Клиент: получаем привязку из синхронизированного списка.
+            for (RopePulleySyncPayload.Attachment pulley : ClientRopePulleys.get()) {
+                if (!pulley.id().equals(pulleyId)) continue;
+
+                carrier = findCarrierLink(
+                        ClientRopeConnections.getLinks(),
+                        pulley
+                );
+
+                parameter = pulley.parameter();
+                break;
+            }
+        }
+
+        if (carrier == null || !Float.isFinite(parameter)) return null;
+
+        // Несущий канат должен иметь реальные блоки-якоря.
+        if (carrier.first().isSuspendedPulley()
+                || carrier.second().isSuspendedPulley()) {
+            return null;
+        }
+
+        ResolvedEndpoint first = resolveEndpoint(
+                level, carrier.first(), carrier.second());
+
+        ResolvedEndpoint second = resolveEndpoint(
+                level, carrier.second(), carrier.first());
+
+        if (first == null || second == null) return null;
+
+        ShipEntity sameShip = first.ship != null && first.ship == second.ship
+                ? first.ship : null;
+
+        Vec3 worldStart = first.toWorld();
+        Vec3 worldEnd = second.toWorld();
+
+        Vec3 curveStart = sameShip != null ? first.position : worldStart;
+        Vec3 curveEnd = sameShip != null ? second.position : worldEnd;
+
+        double distance = curveStart.distanceTo(curveEnd);
+        if (distance < 0.001) return null;
+
+        float slack = level.isClientSide
+                ? ClientRopeConnections.getRenderSlack(carrier)
+                : carrier.slack();
+
+        slack = Math.max(0.0f, Math.min(1.0f, slack));
+
+        double sag = Math.min(MAX_SAG, distance * 0.16) * slack;
+
+        BlockGetter collisionBlocks = sameShip != null
+                ? new ShipBlockGetter(sameShip)
+                : level;
+
+        RopeCurve carrierCurve = new RopeCurve(
+                curveStart,
+                curveEnd,
+                sag,
+                getSagDirection(curveStart, curveEnd, first.state, second.state),
+                collisionBlocks,
+                null,
+                0.0F
+        );
+
+        Vec3 pulleyPosition = carrierCurve.pointAtParameter(parameter);
+
+        // Для шкива на одном корабле сохраняем локальные координаты.
+        // Для остальных случаев используем мировые координаты.
+        return new ResolvedEndpoint(sameShip, pulleyPosition, null);
+    }
+
+    private static RopeSyncPayload.Link findCarrierLink(
+            List<RopeSyncPayload.Link> links,
+            RopePulleySyncPayload.Attachment attachment
+    ) {
+        for (RopeSyncPayload.Link link : links) {
+            boolean direct = link.first().equals(attachment.first())
+                    && link.second().equals(attachment.second());
+
+            boolean reversed = link.first().equals(attachment.second())
+                    && link.second().equals(attachment.first());
+
+            if (direct || reversed) return link;
+        }
+
+        return null;
+    }
     private static boolean isRopeAnchor(BlockState state) {
         return RopeAnchorSupport.isAnchor(state);
     }
 
-    private static Vec3 resolveEndpointCenter(Level level, RopeSyncPayload.Endpoint endpoint) {
+    private static Vec3 resolveEndpointCenter(
+            Level level,
+            RopeSyncPayload.Endpoint endpoint
+    ) {
+        if (endpoint.isSuspendedPulley()) {
+            ResolvedEndpoint resolved = resolveSuspendedPulley(level, endpoint);
+            return resolved == null ? null : resolved.toWorld();
+        }
+
         if (endpoint.shipUuid() != null) {
             ShipEntity ship = ShipRegistry.findByUUID(level, endpoint.shipUuid());
             if (ship == null || ship.isRemoved()) return null;

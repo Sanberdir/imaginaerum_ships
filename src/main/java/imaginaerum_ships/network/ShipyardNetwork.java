@@ -10,10 +10,7 @@ import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.breaki
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.breaking.ShipMiningVisuals;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.interaction.ShipInteractionHandler;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.place.ShipPlacePayload;
-import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.rope.ClientRopeConnections;
-import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.rope.RemoveSuspendedPulleyPayload;
-import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.rope.RopeShearsHandler;
-import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.rope.RopeSyncPayload;
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.rope.*;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.shipyard.ShipyardAssembler;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.shipyard.ShipyardBlockEntity;
 import net.minecraft.core.BlockPos;
@@ -100,6 +97,18 @@ public final class ShipyardNetwork {
                             ShipInteractionHandler.handlePlace(payload, context)
                     );
                 }
+        );
+        registrar.playToServer(
+                AdjustSuspendedPulleySlackPayload.TYPE,
+                AdjustSuspendedPulleySlackPayload.STREAM_CODEC,
+                (payload, context) -> context.enqueueWork(() -> {
+                    if (context.player() instanceof ServerPlayer player) {
+                        RopeSuspendedPulleyTensionHandler.handle(
+                                player,
+                                payload.delta()
+                        );
+                    }
+                })
         );
         registrar.playToServer(
                 RemoveSuspendedPulleyPayload.TYPE,

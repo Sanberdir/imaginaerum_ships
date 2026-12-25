@@ -359,23 +359,33 @@ public final class RopeShearsHandler {
             BlockPos storagePos = ship.getPlot().toPlot(localPos);
 
             if (shift && state.getBlock() instanceof PulleyBlock) {
-                // Удаляем шкив непосредственно из корабля.
-                if (!ship.setShipBlock(localPos, Blocks.AIR.defaultBlockState()))
-                    return;
-
-                // Удаляем все канаты, подключённые к этому шкиву.
                 RopeConnectionsSavedData.RemovalResult result =
                         connections.removeAllConnectionsDetailed(level, storagePos);
 
+                // Первый этап: снимаем канаты, шкив оставляем.
+                if (result.ropesRemoved() > 0 || result.pulleysRemoved() > 0) {
+                    cancelLeftClick(event);
+                    giveRemovalDrops(player, result);
+
+                    System.out.println("[ROPE SHEARS] Removed ropes from ship pulley"
+                            + " ship=" + ship.getUUID()
+                            + " pos=" + localPos
+                            + " ropes=" + result.ropesRemoved()
+                            + " pulleys=" + result.pulleysRemoved());
+
+                    return;
+                }
+
+                // Второй этап: канатов больше нет — снимаем шкив.
+                if (!ship.setShipBlock(localPos, Blocks.AIR.defaultBlockState()))
+                    return;
+
                 cancelLeftClick(event);
                 givePulley(player);
-                giveRemovalDrops(player, result);
 
                 System.out.println("[ROPE SHEARS] Removed ship pulley"
                         + " ship=" + ship.getUUID()
-                        + " pos=" + localPos
-                        + " ropes=" + result.ropesRemoved()
-                        + " pulleys=" + result.pulleysRemoved());
+                        + " pos=" + localPos);
 
                 return;
             }
@@ -498,23 +508,30 @@ public final class RopeShearsHandler {
 
 // Shift + ЛКМ — снятие обычного шкива.
         if (shift && state.getBlock() instanceof PulleyBlock) {
-            cancelLeftClick(event);
-
             RopeConnectionsSavedData.RemovalResult result =
                     connections.removeAllConnectionsDetailed(level, pos);
 
-            if (!level.setBlock(pos, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL)) {
+            // Первый этап: удаляем канаты, но сохраняем блок.
+            if (result.ropesRemoved() > 0 || result.pulleysRemoved() > 0) {
+                cancelLeftClick(event);
+                giveRemovalDrops(player, result);
+
+                System.out.println("[ROPE SHEARS] Removed ropes from world pulley"
+                        + " pos=" + pos
+                        + " ropes=" + result.ropesRemoved()
+                        + " pulleys=" + result.pulleysRemoved());
+
                 return;
             }
 
+            // Второй этап: удаляем сам шкив.
+            if (!level.setBlock(pos, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL))
+                return;
+
+            cancelLeftClick(event);
             givePulley(player);
-            giveRemovalDrops(player, result);
 
-            System.out.println("[ROPE SHEARS] Removed world pulley"
-                    + " pos=" + pos
-                    + " ropes=" + result.ropesRemoved()
-                    + " pulleys=" + result.pulleysRemoved());
-
+            System.out.println("[ROPE SHEARS] Removed world pulley at " + pos);
             return;
         }
 
@@ -593,9 +610,15 @@ public final class RopeShearsHandler {
             RopeConnectionsSavedData.RemovalResult result =
                     connections.removeAllConnectionsDetailed(level, pos);
 
-            // Сам блок выпадет стандартным способом.
-            // Здесь возвращаем только канаты и снятые подвесные шкивы.
-            giveRemovalDrops(event.getPlayer(), result);
+            if (result.ropesRemoved() > 0 || result.pulleysRemoved() > 0) {
+                event.setCanceled(true);
+                giveRemovalDrops(event.getPlayer(), result);
+
+                System.out.println("[ROPE BREAK] Removed pulley connections"
+                        + " pos=" + pos
+                        + " ropes=" + result.ropesRemoved()
+                        + " pulleys=" + result.pulleysRemoved());
+            }
 
             return;
         }

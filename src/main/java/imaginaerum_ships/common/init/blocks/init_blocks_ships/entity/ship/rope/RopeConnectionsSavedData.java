@@ -1150,7 +1150,100 @@ public final class RopeConnectionsSavedData extends SavedData {
     public boolean setSlack(ServerLevel level, BlockPos endpoint, boolean slack) {
         return false;
     }
+    public int adjustSlackAtSuspendedPulley(
+            ServerLevel level,
+            UUID pulleyId,
+            float delta
+    ) {
+        if (pulleyId == null || !Float.isFinite(delta) || delta == 0.0f
+                || !pulleyAttachments.containsKey(pulleyId)) {
+            return 0;
+        }
 
+        List<UUID> attachedLinks = new ArrayList<>();
+
+        // Находим только дополнительные соединения шкива.
+        // Несущий канат сюда не попадёт.
+        for (Map.Entry<UUID, RopeSyncPayload.Link> entry : links.entrySet()) {
+            RopeSyncPayload.Link link = entry.getValue();
+
+            boolean attached =
+                    (link.first().isSuspendedPulley()
+                            && pulleyId.equals(link.first().pulleyId()))
+                            || (link.second().isSuspendedPulley()
+                            && pulleyId.equals(link.second().pulleyId()));
+
+            if (attached) attachedLinks.add(entry.getKey());
+        }
+
+        int changed = 0;
+
+        for (UUID id : attachedLinks) {
+            RopeSyncPayload.Link oldLink = links.get(id);
+            if (oldLink == null) continue;
+
+            double distance = distanceBetween(
+                    level,
+                    oldLink.first(),
+                    oldLink.second()
+            );
+
+            if (!Double.isFinite(distance) || distance > MAX_SLACK_LENGTH)
+                continue;
+
+            float minimumSlack = (float) Math.max(0.0, Math.min(1.0,
+                    (distance - MAX_TAUT_LENGTH)
+                            / (MAX_SLACK_LENGTH - MAX_TAUT_LENGTH)));
+
+            float usableRange = 1.0f - minimumSlack;
+            if (usableRange <= 0.0001f) continue;
+
+            float stageSize = usableRange / 4.0f;
+
+            float currentSlack = Math.max(
+                    minimumSlack,
+                    Math.min(1.0f, oldLink.slack())
+            );
+
+            int currentStage = Math.round(
+                    (currentSlack - minimumSlack) / stageSize
+            );
+
+            currentStage = Math.max(0, Math.min(4, currentStage));
+
+            int direction = Float.compare(delta, 0.0f);
+            int nextStage = Math.max(0, Math.min(4, currentStage + direction));
+
+            float nextSlack = nextStage == 4
+                    ? 1.0f
+                    : minimumSlack + stageSize * nextStage;
+
+            if (Math.abs(nextSlack - oldLink.slack()) < 0.0001f)
+                continue;
+
+            links.put(id, new RopeSyncPayload.Link(
+                    oldLink.first(),
+                    oldLink.second(),
+                    nextSlack
+            ));
+
+            changed++;
+
+            System.out.println("[ROPE PULLEY SLACK]"
+                    + " pulley=" + pulleyId
+                    + " link=" + id
+                    + " old=" + oldLink.slack()
+                    + " new=" + nextSlack);
+        }
+
+        if (changed > 0) {
+            setDirty();
+            RopeCollisionManager.invalidate(level);
+            sync(level);
+        }
+
+        return changed;
+    }
     public boolean adjustSlack(ServerLevel level, BlockPos endpoint, float delta) {
         UUID id = getFirstConnectionId(endpoint);
         if (id == null) return false;
