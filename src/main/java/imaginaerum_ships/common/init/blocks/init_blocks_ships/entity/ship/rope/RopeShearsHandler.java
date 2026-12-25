@@ -5,6 +5,7 @@ import imaginaerum_ships.ImaginaerumShips;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.custom.KxentBlock;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.custom.MastBlock;
 
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.custom.PulleyBlock;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.ShipEntity;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.breaking.ShipPicker;
 
@@ -14,16 +15,20 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 import net.neoforged.neoforge.event.level.BlockEvent;
+
+import java.util.UUID;
 
 @EventBusSubscriber(
         modid = ImaginaerumShips.MOD_ID
@@ -41,37 +46,17 @@ public final class RopeShearsHandler {
     private static boolean isRopeAnchor(BlockState state) {
         return RopeAnchorSupport.isAnchor(state);
     }
-    private static boolean isConnected(
-            MastTarget target,
-            RopeConnectionsSavedData connections
-    ) {
-        if (target.ship() != null) {
-            return connections.findShipEndpointStoragePos(
-                    target.ship(),
-                    target.localPos()
-            ) != null;
-        }
-
-        return connections.isConnected(target.storagePos());
-    }
     private static Item getRopeItem() {
         return BuiltInRegistries.ITEM.get(ROPE_ITEM_ID);
     }
 
-    private static void giveRope(
-            net.minecraft.world.entity.player.Player player
-    ) {
-        Item ropeItem = getRopeItem();
+    private static void giveRope(Player player) {
+        ResourceLocation id = ResourceLocation.fromNamespaceAndPath(
+                ImaginaerumShips.MOD_ID,
+                "helm_rope"
+        );
 
-        if (ropeItem == Items.AIR) {
-            return;
-        }
-
-        ItemStack ropeStack = new ItemStack(ropeItem);
-
-        if (!player.getInventory().add(ropeStack)) {
-            player.drop(ropeStack, false);
-        }
+        giveItem(player, BuiltInRegistries.ITEM.get(id));
     }
 
 
@@ -79,7 +64,48 @@ public final class RopeShearsHandler {
     // =====================================================
     // MAST TARGET
     // =====================================================
+    public static void handleSuspendedPulleyRemove(ServerPlayer player) {
+        if (!player.isAlive()
+                || player.isSpectator()
+                || !player.isShiftKeyDown()
+                || !player.getMainHandItem().isEmpty()) {
+            return;
+        }
 
+        tryRemoveSuspendedPulley(player.serverLevel(), player);
+    }
+
+    private static boolean tryRemoveSuspendedPulley(
+            ServerLevel level,
+            ServerPlayer player
+    ) {
+        // Используем полноценный поиск по кривой каната.
+        RopePulleyPlacement.PulleyHit hit =
+                RopePulleyPlacement.findNearestSuspendedPulley(level, player);
+
+        if (hit == null) {
+            return false;
+        }
+
+        RopeConnectionsSavedData connections =
+                RopeConnectionsSavedData.get(level);
+
+        RopeConnectionsSavedData.RemovalResult result =
+                connections.removeSuspendedPulley(level, hit.pulleyId());
+
+        if (result.pulleysRemoved() <= 0)
+            return false;
+
+        giveRemovalDrops(player, result);
+
+        System.out.println("[ROPE SHEARS] Removed suspended pulley"
+                + " id=" + hit.pulleyId()
+                + " position=" + hit.position()
+                + " ropes=" + result.ropesRemoved()
+                + " pulleys=" + result.pulleysRemoved());
+
+        return true;
+    }
     private record MastTarget(
             ShipEntity ship,
             BlockPos localPos,
@@ -288,7 +314,21 @@ public final class RopeShearsHandler {
         boolean shift = player.isShiftKeyDown();
 
         double range = player.blockInteractionRange() + 2.0;
-
+        if (shift && tryRemoveSuspendedPulley(level, player)) {
+            cancelLeftClick(event);
+            return;
+        }
+// Сначала проверяем подвесной шкив.
+// Это виртуальный объект, а не настоящий блок.
+        if (shift && tryRemoveSuspendedPulley(
+                level,
+                player,
+                connections,
+                range,
+                event
+        )) {
+            return;
+        }
         // =====================================================
         // 1. КОРАБЛЬ
         // =====================================================
@@ -318,12 +358,31 @@ public final class RopeShearsHandler {
 
             BlockPos storagePos = ship.getPlot().toPlot(localPos);
 
+            if (shift && state.getBlock() instanceof PulleyBlock) {
+                // Удаляем шкив непосредственно из корабля.
+                if (!ship.setShipBlock(localPos, Blocks.AIR.defaultBlockState()))
+                    return;
+
+                // Удаляем все канаты, подключённые к этому шкиву.
+                RopeConnectionsSavedData.RemovalResult result =
+                        connections.removeAllConnectionsDetailed(level, storagePos);
+
+                cancelLeftClick(event);
+                givePulley(player);
+                giveRemovalDrops(player, result);
+
+                System.out.println("[ROPE SHEARS] Removed ship pulley"
+                        + " ship=" + ship.getUUID()
+                        + " pos=" + localPos
+                        + " ropes=" + result.ropesRemoved()
+                        + " pulleys=" + result.pulleysRemoved());
+
+                return;
+            }
             // -------------------------------------------------
             // SHIFT + ЛКМ — УДАЛЕНИЕ СОЕДИНЕНИЯ
             // -------------------------------------------------
-
             if (shift) {
-
                 boolean removed = connections.removeShipConnection(
                         level,
                         ship,
@@ -437,6 +496,28 @@ public final class RopeShearsHandler {
 
         BlockState state = level.getBlockState(pos);
 
+// Shift + ЛКМ — снятие обычного шкива.
+        if (shift && state.getBlock() instanceof PulleyBlock) {
+            cancelLeftClick(event);
+
+            RopeConnectionsSavedData.RemovalResult result =
+                    connections.removeAllConnectionsDetailed(level, pos);
+
+            if (!level.setBlock(pos, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL)) {
+                return;
+            }
+
+            givePulley(player);
+            giveRemovalDrops(player, result);
+
+            System.out.println("[ROPE SHEARS] Removed world pulley"
+                    + " pos=" + pos
+                    + " ropes=" + result.ropesRemoved()
+                    + " pulleys=" + result.pulleysRemoved());
+
+            return;
+        }
+
         if (!isRopeAnchor(state)) {
             return;
         }
@@ -508,7 +589,16 @@ public final class RopeShearsHandler {
 
         RopeConnectionsSavedData connections =
                 RopeConnectionsSavedData.get(level);
+        if (state.getBlock() instanceof PulleyBlock) {
+            RopeConnectionsSavedData.RemovalResult result =
+                    connections.removeAllConnectionsDetailed(level, pos);
 
+            // Сам блок выпадет стандартным способом.
+            // Здесь возвращаем только канаты и снятые подвесные шкивы.
+            giveRemovalDrops(event.getPlayer(), result);
+
+            return;
+        }
         // При разрушении отдельно обмотанной мачты
         // возвращаем потраченный канат.
         if (state.getBlock() instanceof MastBlock
@@ -530,5 +620,68 @@ public final class RopeShearsHandler {
         );
 
         giveRope(event.getPlayer());
+    }
+    private static void giveItem(Player player, Item item) {
+        if (player == null || item == Items.AIR) return;
+
+        ItemStack stack = new ItemStack(item);
+
+        if (!player.getInventory().add(stack))
+            player.drop(stack, false);
+    }
+
+    private static void givePulley(Player player) {
+        ResourceLocation id = ResourceLocation.fromNamespaceAndPath(
+                ImaginaerumShips.MOD_ID,
+                "pulley"
+        );
+
+        giveItem(player, BuiltInRegistries.ITEM.get(id));
+    }
+
+    private static void giveRemovalDrops(
+            Player player,
+            RopeConnectionsSavedData.RemovalResult result
+    ) {
+        for (int i = 0; i < result.ropesRemoved(); i++)
+            giveRope(player);
+
+        for (int i = 0; i < result.pulleysRemoved(); i++)
+            givePulley(player);
+    }
+    private static boolean tryRemoveSuspendedPulley(
+            ServerLevel level,
+            ServerPlayer player,
+            RopeConnectionsSavedData connections,
+            double range,
+            PlayerInteractEvent.LeftClickBlock event
+    ) {
+        UUID pulleyId = connections.findNearestSuspendedPulley(
+                level,
+                player,
+                range
+        );
+
+        if (pulleyId == null) {
+            return false;
+        }
+
+        System.out.println("[ROPE SHEARS] Found suspended pulley " + pulleyId);
+
+        RopeConnectionsSavedData.RemovalResult result =
+                connections.removeSuspendedPulley(level, pulleyId);
+
+        if (result.ropesRemoved() <= 0 && result.pulleysRemoved() <= 0)
+            return false;
+
+        cancelLeftClick(event);
+        giveRemovalDrops(player, result);
+
+        System.out.println("[ROPE SHEARS] Removed suspended pulley"
+                + " id=" + pulleyId
+                + " ropes=" + result.ropesRemoved()
+                + " pulleys=" + result.pulleysRemoved());
+
+        return true;
     }
 }

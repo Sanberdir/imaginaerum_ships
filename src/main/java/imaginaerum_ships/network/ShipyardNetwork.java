@@ -11,6 +11,8 @@ import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.breaki
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.interaction.ShipInteractionHandler;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.place.ShipPlacePayload;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.rope.ClientRopeConnections;
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.rope.RemoveSuspendedPulleyPayload;
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.rope.RopeShearsHandler;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.rope.RopeSyncPayload;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.shipyard.ShipyardAssembler;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.shipyard.ShipyardBlockEntity;
@@ -99,7 +101,14 @@ public final class ShipyardNetwork {
                     );
                 }
         );
-
+        registrar.playToServer(
+                RemoveSuspendedPulleyPayload.TYPE,
+                RemoveSuspendedPulleyPayload.STREAM_CODEC,
+                (payload, context) -> context.enqueueWork(() -> {
+                    if (context.player() instanceof ServerPlayer player)
+                        RopeShearsHandler.handleSuspendedPulleyRemove(player);
+                })
+        );
         registrar.playToClient(
                 ShipMiningProgressPayload.TYPE,
                 ShipMiningProgressPayload.STREAM_CODEC,
