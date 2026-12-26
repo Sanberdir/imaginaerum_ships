@@ -74,9 +74,7 @@ public final class RopeStrandRenderer {
         List<BakedQuad> segmentQuads = collectQuads(segmentModel);
 
         if (!modelInfoPrinted) {
-            System.out.println("[SHIP ROPE MODEL] joint quads = "
-                    + jointQuads.size()
-                    + ", segment quads = " + segmentQuads.size());
+
             modelInfoPrinted = true;
         }
 

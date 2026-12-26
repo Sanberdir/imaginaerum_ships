@@ -235,10 +235,7 @@ public final class ShipBreaking {
 
             giveRopeToPlayer(player);
 
-            System.out.println(
-                    "[SHIP ROPE] Unlinked on ship: local="
-                            + localPos + ", plot=" + plotPos
-            );
+
         }
 
         // Не продолжаем обычное разрушение кнехта.
@@ -338,11 +335,7 @@ public final class ShipBreaking {
 
                 giveRopeToPlayer(player);
 
-                System.out.println(
-                        "[SHIP ROPE] Returned after ship block break: "
-                                + "local=" + localPos
-                                + ", plot=" + ropePlotPos
-                );
+
             }
         }
 

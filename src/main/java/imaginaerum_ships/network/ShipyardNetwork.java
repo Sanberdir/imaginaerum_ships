@@ -99,18 +99,6 @@ public final class ShipyardNetwork {
                 }
         );
         registrar.playToServer(
-                AdjustSuspendedPulleySlackPayload.TYPE,
-                AdjustSuspendedPulleySlackPayload.STREAM_CODEC,
-                (payload, context) -> context.enqueueWork(() -> {
-                    if (context.player() instanceof ServerPlayer player) {
-                        RopeSuspendedPulleyTensionHandler.handle(
-                                player,
-                                payload.delta()
-                        );
-                    }
-                })
-        );
-        registrar.playToServer(
                 RemoveSuspendedPulleyPayload.TYPE,
                 RemoveSuspendedPulleyPayload.STREAM_CODEC,
                 (payload, context) -> context.enqueueWork(() -> {

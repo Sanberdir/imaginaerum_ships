@@ -1,6 +1,7 @@
 package imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.rope;
 
 import imaginaerum_ships.ImaginaerumShips;
+import imaginaerum_ships.common.init.blocks.init_blocks_ships.custom.PulleyBlock;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
@@ -45,13 +46,18 @@ public final class RopeTensionClientHandler {
             return;
         }
 
-        // Для обычного мира берём позицию из стандартного RayTrace.
-        // Для корабля сервер самостоятельно определит попадание через ShipRaycast.
         BlockPos pos = BlockPos.ZERO;
 
         if (mc.hitResult instanceof BlockHitResult hit
                 && hit.getType() == HitResult.Type.BLOCK) {
+
             pos = hit.getBlockPos().immutable();
+
+            // Шкив не является точкой управления натяжением.
+            if (mc.level.getBlockState(pos).getBlock() instanceof PulleyBlock) {
+                reset();
+                return;
+            }
         }
 
         boolean slack = player.isShiftKeyDown();

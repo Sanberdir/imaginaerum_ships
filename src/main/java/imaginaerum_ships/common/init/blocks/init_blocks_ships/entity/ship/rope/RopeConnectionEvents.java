@@ -43,7 +43,6 @@ public final class RopeConnectionEvents {
             return;
         }
 
-        System.out.println("[SHIP ROPE] Connected kxent broken: " + pos);
 
         // Выдаём канат игроку.
         if (event.getPlayer() instanceof ServerPlayer player) {
@@ -55,8 +54,6 @@ public final class RopeConnectionEvents {
                 player.drop(ropeStack, false);
             }
 
-            System.out.println("[SHIP ROPE] Rope returned to: "
-                    + player.getName().getString());
         }
 
         // Удаляем соединение и сбрасываем ROPE у обоих кнехтов.

@@ -411,11 +411,7 @@ public class HelmRopeItem extends Item {
                 true
         );
 
-        System.out.println(
-                "[ROPE] Pending endpoint cancelled"
-                        + " player=" + player.getName().getString()
-                        + " slot=" + slotId
-        );
+
     }
     private static CompoundTag readCustomData(ItemStack stack) {
         return stack.getOrDefault(

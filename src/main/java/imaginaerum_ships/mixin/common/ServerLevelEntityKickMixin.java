@@ -111,14 +111,7 @@ public abstract class ServerLevelEntityKickMixin {
             );
         }
 
-        System.out.println(
-                "[SHIP ADD HEAD KICK]"
-                        + " type=" + entity.getType()
-                        + " id=" + entity.getId()
-                        + " plot=" + plotPosition
-                        + " world=" + entity.position()
-                        + " velocity=" + entity.getDeltaMovement()
-        );
+
     }
 
     private static Vec3 rotateY(Vec3 vector, double radians) {

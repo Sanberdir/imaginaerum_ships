@@ -98,12 +98,6 @@ public final class RopeShearsHandler {
 
         giveRemovalDrops(player, result);
 
-        System.out.println("[ROPE SHEARS] Removed suspended pulley"
-                + " id=" + hit.pulleyId()
-                + " position=" + hit.position()
-                + " ropes=" + result.ropesRemoved()
-                + " pulleys=" + result.pulleysRemoved());
-
         return true;
     }
     private record MastTarget(
@@ -276,10 +270,6 @@ public final class RopeShearsHandler {
 
         cancelRightClick(event);
 
-        System.out.println(
-                "[ROPE MAST] Wrapped mast at "
-                        + target.storagePos()
-        );
     }
 
     // =====================================================
@@ -367,12 +357,6 @@ public final class RopeShearsHandler {
                     cancelLeftClick(event);
                     giveRemovalDrops(player, result);
 
-                    System.out.println("[ROPE SHEARS] Removed ropes from ship pulley"
-                            + " ship=" + ship.getUUID()
-                            + " pos=" + localPos
-                            + " ropes=" + result.ropesRemoved()
-                            + " pulleys=" + result.pulleysRemoved());
-
                     return;
                 }
 
@@ -383,9 +367,6 @@ public final class RopeShearsHandler {
                 cancelLeftClick(event);
                 givePulley(player);
 
-                System.out.println("[ROPE SHEARS] Removed ship pulley"
-                        + " ship=" + ship.getUUID()
-                        + " pos=" + localPos);
 
                 return;
             }
@@ -438,24 +419,7 @@ public final class RopeShearsHandler {
 
                     giveRope(player);
 
-                    System.out.println(
-                            "[ROPE SHIP] Removed connection"
-                                    + " ship=" + ship.getUUID()
-                                    + " block=" + state.getBlock()
-                                    + " localPos=" + localPos
-                                    + " storagePos=" + storagePos
-                    );
 
-                } else {
-
-                    System.out.println(
-                            "[ROPE SHIP] FAILED to remove connection"
-                                    + " ship=" + ship.getUUID()
-                                    + " block=" + state.getBlock()
-                                    + " localPos=" + localPos
-                                    + " storagePos=" + storagePos
-                                    + " connected=" + connections.isConnected(storagePos)
-                    );
                 }
 
                 return;
@@ -483,11 +447,7 @@ public final class RopeShearsHandler {
 
                     giveRope(player);
 
-                    System.out.println(
-                            "[ROPE SHIP] Unwrapped mast"
-                                    + " ship=" + ship.getUUID()
-                                    + " pos=" + localPos
-                    );
+
                 }
             }
 
@@ -516,10 +476,6 @@ public final class RopeShearsHandler {
                 cancelLeftClick(event);
                 giveRemovalDrops(player, result);
 
-                System.out.println("[ROPE SHEARS] Removed ropes from world pulley"
-                        + " pos=" + pos
-                        + " ropes=" + result.ropesRemoved()
-                        + " pulleys=" + result.pulleysRemoved());
 
                 return;
             }
@@ -531,7 +487,6 @@ public final class RopeShearsHandler {
             cancelLeftClick(event);
             givePulley(player);
 
-            System.out.println("[ROPE SHEARS] Removed world pulley at " + pos);
             return;
         }
 
@@ -578,9 +533,7 @@ public final class RopeShearsHandler {
 
         giveRope(player);
 
-        System.out.println(
-                "[ROPE WORLD] Removed connection at " + pos
-        );
+
     }
 
     // =====================================================
@@ -614,10 +567,6 @@ public final class RopeShearsHandler {
                 event.setCanceled(true);
                 giveRemovalDrops(event.getPlayer(), result);
 
-                System.out.println("[ROPE BREAK] Removed pulley connections"
-                        + " pos=" + pos
-                        + " ropes=" + result.ropesRemoved()
-                        + " pulleys=" + result.pulleysRemoved());
             }
 
             return;
@@ -689,7 +638,6 @@ public final class RopeShearsHandler {
             return false;
         }
 
-        System.out.println("[ROPE SHEARS] Found suspended pulley " + pulleyId);
 
         RopeConnectionsSavedData.RemovalResult result =
                 connections.removeSuspendedPulley(level, pulleyId);
@@ -700,10 +648,6 @@ public final class RopeShearsHandler {
         cancelLeftClick(event);
         giveRemovalDrops(player, result);
 
-        System.out.println("[ROPE SHEARS] Removed suspended pulley"
-                + " id=" + pulleyId
-                + " ropes=" + result.ropesRemoved()
-                + " pulleys=" + result.pulleysRemoved());
 
         return true;
     }

@@ -38,11 +38,7 @@ public final class ShipExplosions {
 
     private ShipExplosions() {}
 
-    private static void log(String message) {
-        if (DEBUG) {
-            System.out.println("[ships] explosion: " + message);
-        }
-    }
+
 
     private static String fmt(Vec3 v) {
         return String.format("(%.2f, %.2f, %.2f)", v.x, v.y, v.z);
@@ -125,11 +121,7 @@ public final class ShipExplosions {
                     BlockPos.containing(plotCenter)
             );
 
-            log("мир " + fmt(worldCenter)
-                    + " r=" + radius
-                    + " -> plot " + fmt(plotCenter)
-                    + " ship id=" + ship.getId()
-                    + " inside=" + inside);
+
 
             if (!inside) continue;
 
@@ -162,10 +154,7 @@ public final class ShipExplosions {
 
         ExplosionAccessor acc = (ExplosionAccessor) explosion;
 
-        log("plot " + fmt(plotCenter)
-                + " r=" + radius
-                + " -> мир " + fmt(worldCenter)
-                + " ship id=" + ship.getId());
+
 
         level.explode(
                 explosion.getDirectSourceEntity(),
@@ -217,11 +206,7 @@ public final class ShipExplosions {
         // Рассчитываем поражённые блоки и воздействие взрыва.
         copy.explode();
 
-        log("detonateInPlot: center=" + fmt(plotCenter)
-                + " r=" + acc.ships$getRadius()
-                + " toBlow=" + copy.getToBlow().size()
-                + " interacts=" + copy.interactsWithBlocks()
-                + " blockInteraction=" + acc.ships$getBlockInteraction());
+
 
         if (!copy.interactsWithBlocks()) {
             copy.finalizeExplosion(true);
@@ -302,9 +287,6 @@ public final class ShipExplosions {
             }
         }
 
-        log("detonateInPlot: processed=" + processedBlocks
-                + " removed=" + removedBlocks
-                + " drops=" + spawnedDropStacks);
 
         /*
          * Блоки уже обработаны вручную.
@@ -356,9 +338,7 @@ public final class ShipExplosions {
         // который переведёт позицию и скорость в мир.
         level.addFreshEntity(item);
 
-        log("spawnShipDrop (pre-kick): plot=" + plotPos
-                + " stack=" + stack
-                + " added=" + item.isAddedToLevel());
+
     }
 
     // ------------------------------------------------------------
@@ -370,9 +350,5 @@ public final class ShipExplosions {
         boolean removed = event.getAffectedEntities().removeIf(
                 entity -> entity instanceof ShipEntity
         );
-
-        if (removed) {
-            log("ShipEntity исключён из списка пострадавших");
-        }
     }
 }

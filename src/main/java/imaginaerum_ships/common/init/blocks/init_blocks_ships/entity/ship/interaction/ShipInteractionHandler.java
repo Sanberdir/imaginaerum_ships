@@ -57,31 +57,21 @@ public final class ShipInteractionHandler {
 
         ServerLevel level = player.serverLevel();
 
-        System.out.println(
-                "[SHIP PLACE SERVER] Packet received:"
-                        + " ship=" + p.shipId()
-                        + ", pos=" + p.pos()
-                        + ", hand=" + p.hand()
-                        + ", sneaking=" + player.isShiftKeyDown()
-        );
+
 
         if (!(level.getEntity(p.shipId()) instanceof ShipEntity ship)) {
-            System.out.println("[SHIP PLACE SERVER] Ship not found");
             return;
         }
 
         if (ship.getPlot() == null) {
-            System.out.println("[SHIP PLACE SERVER] Ship plot is null");
             return;
         }
 
         if (!canBuild(player)) {
-            System.out.println("[SHIP PLACE SERVER] Player cannot build");
             return;
         }
 
         if (!inReach(player, ship, p.pos())) {
-            System.out.println("[SHIP PLACE SERVER] Interaction out of reach");
             return;
         }
 
@@ -135,12 +125,7 @@ public final class ShipInteractionHandler {
                 if (changed) {
                     stack.shrink(1);
 
-                    System.out.println(
-                            "[ROPE SHIP MAST] Wrapped:"
-                                    + " ship=" + ship.getUUID()
-                                    + " localPos=" + p.pos()
-                                    + " plotPos=" + plotPos
-                    );
+
                 }
             }
 
@@ -167,11 +152,7 @@ public final class ShipInteractionHandler {
 
                 boolean slack = player.isShiftKeyDown();
 
-                System.out.println(
-                        "[SHIP ROPE SERVER] Request:"
-                                + " plot=" + plotPos
-                                + ", slack=" + slack
-                );
+
 
                 boolean changed = connections.setSlack(
                         level,
@@ -179,11 +160,7 @@ public final class ShipInteractionHandler {
                         slack
                 );
 
-                System.out.println(
-                        "[SHIP ROPE SERVER] Result:"
-                                + " changed=" + changed
-                                + ", requestedSlack=" + slack
-                );
+
 
                 if (changed) {
                     player.displayClientMessage(

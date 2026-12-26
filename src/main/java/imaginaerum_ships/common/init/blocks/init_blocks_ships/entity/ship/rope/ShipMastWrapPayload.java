@@ -158,11 +158,5 @@ public record ShipMastWrapPayload(
                 true
         );
 
-        System.out.println(
-                "[ROPE SHIP MAST] Wrapped"
-                        + " ship=" + ship.getUUID()
-                        + " localPos=" + localPos
-                        + " storagePos=" + storagePos
-        );
     }
 }

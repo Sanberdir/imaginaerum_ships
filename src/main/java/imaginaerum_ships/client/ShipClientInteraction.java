@@ -160,13 +160,6 @@ public final class ShipClientInteraction {
                     );
 
             if (ropeHit != null) {
-
-                System.out.println(
-                        "[SHIP ROPE PULLEY CLIENT] Sending placement"
-                                + " parameter=" + ropeHit.parameter()
-                                + " point=" + ropeHit.position()
-                );
-
                 PacketDistributor.sendToServer(
                         new RopePulleyPlacePayload()
                 );
@@ -222,12 +215,7 @@ public final class ShipClientInteraction {
 
             target = hit;
 
-            System.out.println(
-                    "[SHIP ROPE CLIENT] Sending detach:"
-                            + " ship=" + hit.ship().getId()
-                            + " block=" + state.getBlock()
-                            + " pos=" + hit.pos()
-            );
+
 
             PacketDistributor.sendToServer(
                     new ShipRopeDetachPayload(
@@ -274,14 +262,6 @@ public final class ShipClientInteraction {
         }
 
         target = hit;
-
-        System.out.println(
-                "[SHIP PLACE CLIENT] Sending interaction:"
-                        + " ship=" + hit.ship().getId()
-                        + ", pos=" + hit.pos()
-                        + ", hand=" + event.getHand()
-                        + ", sneaking=" + player.isShiftKeyDown()
-        );
 
         PacketDistributor.sendToServer(
                 new ShipPlacePayload(

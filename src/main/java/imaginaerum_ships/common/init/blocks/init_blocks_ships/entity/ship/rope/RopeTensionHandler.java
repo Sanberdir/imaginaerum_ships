@@ -2,7 +2,6 @@ package imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.rope;
 
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.custom.KxentBlock;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.custom.MastBlock;
-import imaginaerum_ships.common.init.blocks.init_blocks_ships.custom.PulleyBlock;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.ShipEntity;
 import imaginaerum_ships.common.init.blocks.init_blocks_ships.entity.ship.breaking.ShipPicker;
 
@@ -18,8 +17,14 @@ public final class RopeTensionHandler {
 
     private RopeTensionHandler() {}
 
-    private static boolean isRopeAnchor(BlockState state) {
-        return RopeAnchorSupport.isAnchor(state);
+    /**
+     * Натяжение и ослабление разрешены только на кнехтах и мачтах.
+     * PulleyBlock намеренно не входит в этот список.
+     */
+    private static boolean isTensionAnchor(BlockState state) {
+        return state != null
+                && (state.getBlock() instanceof KxentBlock
+                || state.getBlock() instanceof MastBlock);
     }
 
     public static void handle(
@@ -64,7 +69,7 @@ public final class RopeTensionHandler {
 
             BlockState state = ship.getShipBlockState(localPos);
 
-            if (!isRopeAnchor(state)) {
+            if (!isTensionAnchor(state)) {
                 return;
             }
 
@@ -95,7 +100,7 @@ public final class RopeTensionHandler {
 
         BlockState state = level.getBlockState(pos);
 
-        if (!isRopeAnchor(state)) {
+        if (!isTensionAnchor(state)) {
             return;
         }
 

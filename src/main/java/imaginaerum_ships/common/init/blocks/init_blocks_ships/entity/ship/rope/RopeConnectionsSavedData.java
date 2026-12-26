@@ -125,14 +125,12 @@ public final class RopeConnectionsSavedData extends SavedData {
 
         if (firstState.getBlock() instanceof PulleyBlock
                 && newDistance < MIN_SUSPENDED_PULLEY_SPACING) {
-            System.out.println("[ROPE PULLEY] Too close to first pulley endpoint distance=" + newDistance);
             return false;
         }
 
         if (secondState.getBlock() instanceof PulleyBlock
                 && totalLength - newDistance < MIN_SUSPENDED_PULLEY_SPACING) {
-            System.out.println("[ROPE PULLEY] Too close to second pulley endpoint distance="
-                    + (totalLength - newDistance));
+
             return false;
         }
 
@@ -143,11 +141,7 @@ public final class RopeConnectionsSavedData extends SavedData {
             double separation = Math.abs(newDistance - existingDistance);
 
             if (separation < MIN_SUSPENDED_PULLEY_SPACING) {
-                System.out.println("[ROPE PULLEY] Placement rejected: too close"
-                        + " carrier=" + carrierLinkId
-                        + " existing=" + existing.id()
-                        + " separation=" + separation
-                        + " minimum=" + MIN_SUSPENDED_PULLEY_SPACING);
+
                 return false;
             }
         }
@@ -157,13 +151,6 @@ public final class RopeConnectionsSavedData extends SavedData {
 
         setDirty();
         syncPulleyAttachments(level);
-
-        System.out.println("[ROPE PULLEY] Attached"
-                + " pulley=" + id
-                + " carrier=" + carrierLinkId
-                + " parameter=" + parameter
-                + " distance=" + newDistance);
-
         return true;
     }
 
@@ -688,11 +675,6 @@ public final class RopeConnectionsSavedData extends SavedData {
         RopeCollisionManager.invalidate(level);
         sync(level);
 
-        System.out.println("[ROPE] Connection created"
-                + " id=" + id
-                + " first=" + firstEndpoint
-                + " second=" + secondEndpoint
-                + " distance=" + distance);
 
         return true;
     }
@@ -746,10 +728,6 @@ public final class RopeConnectionsSavedData extends SavedData {
         if (sideAxis.lengthSqr() < 0.000001) {
             boolean allowed = Math.abs(direction.dot(ropeAxis)) >= 0.5;
 
-            System.out.println("[ROPE PULLEY CHECK]"
-                    + " suspended=" + pulleyEndpoint.isSuspendedPulley()
-                    + " alignment=" + Math.abs(direction.dot(ropeAxis))
-                    + " allowed=" + allowed);
 
             return allowed;
         }
@@ -759,13 +737,6 @@ public final class RopeConnectionsSavedData extends SavedData {
         double sideAlignment = Math.abs(direction.dot(sideAxis));
         boolean allowed = sideAlignment <= 0.5;
 
-        System.out.println("[ROPE PULLEY CHECK]"
-                + " suspended=" + pulleyEndpoint.isSuspendedPulley()
-                + " direction=" + direction
-                + " ropeAxis=" + ropeAxis
-                + " sideAxis=" + sideAxis
-                + " sideAlignment=" + sideAlignment
-                + " allowed=" + allowed);
 
         return allowed;
     }
@@ -889,10 +860,7 @@ public final class RopeConnectionsSavedData extends SavedData {
                 BlockState state = ship.getShipBlockState(localPos);
 
                 if (state == null) {
-                    System.out.println("[ROPE FLAG] Missing ship block state"
-                            + " ship=" + ship.getUUID()
-                            + " storage=" + pos
-                            + " local=" + localPos);
+
                     return;
                 }
 
@@ -901,10 +869,6 @@ public final class RopeConnectionsSavedData extends SavedData {
                 if (newState != null && !newState.equals(state)) {
                     boolean updated = ship.setShipBlock(localPos, newState);
 
-                    System.out.println("[ROPE FLAG] Ship block updated=" + updated
-                            + " block=" + state.getBlock()
-                            + " connected=" + connected
-                            + " local=" + localPos);
                 }
 
                 return;
@@ -941,9 +905,7 @@ public final class RopeConnectionsSavedData extends SavedData {
         UUID id = getFirstConnectionId(endpoint);
         if (id != null) removeConnectionById(level, id);
     }
-    public int removeAllConnections(ServerLevel level, BlockPos endpoint) {
-        return removeAllConnectionsDetailed(level, endpoint).ropesRemoved();
-    }
+
 
     public RemovalResult removeAllConnectionsDetailed(ServerLevel level, BlockPos endpoint) {
         LinkedHashSet<UUID> ids = new LinkedHashSet<>();
@@ -984,11 +946,7 @@ public final class RopeConnectionsSavedData extends SavedData {
             RemovalResult result = removeLinksCascade(level, connectedLinks);
             finishRemoval(level, result);
 
-            System.out.println("[ROPE PULLEY] Removed attached ropes"
-                    + " pulley=" + pulleyId
-                    + " ropes=" + result.ropesRemoved()
-                    + " dependentPulleys=" + result.pulleysRemoved()
-                    + " pulleyRetained=true");
+
 
             return result;
         }
@@ -999,8 +957,7 @@ public final class RopeConnectionsSavedData extends SavedData {
         RemovalResult result = new RemovalResult(0, 1);
         finishRemoval(level, result);
 
-        System.out.println("[ROPE PULLEY] Removed pulley"
-                + " id=" + pulleyId);
+
 
         return result;
     }
@@ -1117,9 +1074,7 @@ public final class RopeConnectionsSavedData extends SavedData {
         RopeCollisionManager.invalidate(level);
         sync(level);
 
-        System.out.println("[ROPE REMOVE] Cascade complete"
-                + " ropes=" + result.ropesRemoved()
-                + " pulleys=" + result.pulleysRemoved());
+
     }
 
     private boolean removeConnectionById(ServerLevel level, UUID id) {
@@ -1147,11 +1102,7 @@ public final class RopeConnectionsSavedData extends SavedData {
                         link.second(), shipUuid, localPos, expectedStoragePos);
 
                 if (matches) {
-                    System.out.println("[ROPE REMOVE SHIP] Found through endpoint index"
-                            + " ship=" + shipUuid
-                            + " local=" + localPos
-                            + " storage=" + expectedStoragePos
-                            + " id=" + id);
+
                     return removeConnectionById(level, id);
                 }
             }
@@ -1308,11 +1259,6 @@ public final class RopeConnectionsSavedData extends SavedData {
 
             changed++;
 
-            System.out.println("[ROPE PULLEY SLACK]"
-                    + " pulley=" + pulleyId
-                    + " link=" + id
-                    + " old=" + oldLink.slack()
-                    + " new=" + nextSlack);
         }
 
         if (changed > 0) {

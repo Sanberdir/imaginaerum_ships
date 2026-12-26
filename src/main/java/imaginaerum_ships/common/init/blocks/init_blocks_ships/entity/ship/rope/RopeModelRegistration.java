@@ -48,6 +48,5 @@ public final class RopeModelRegistration {
         event.register(ROPE_JOINT_MODEL);
         event.register(ROPE_SEGMENT_MODEL);
         event.register(ROPE_PULLEY_MODEL);
-        System.out.println("[SHIP ROPE] Registered joint and segment models");
     }
 }
