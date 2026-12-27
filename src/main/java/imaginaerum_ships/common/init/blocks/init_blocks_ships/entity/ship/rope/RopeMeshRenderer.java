@@ -17,7 +17,9 @@ import org.joml.Quaternionf;
 import org.joml.Vector3f;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 final class RopeMeshRenderer {
 
@@ -30,7 +32,168 @@ final class RopeMeshRenderer {
     private static final double SEGMENT_ORIGIN_X = PIXEL;
     private static final double MAX_JOINT_SPACING = 18.0 * PIXEL;
     private static final float CLIP_EPSILON = 0.00001f;
+    // =========================================================
+// FRAME CURVE CACHE
+// =========================================================
 
+    private static final Map<CurveKey, CachedCurve> FRAME_CURVES =
+            new HashMap<>();
+
+    private static Thread frameCacheThread;
+
+    private record CurveKey(
+            long startX,
+            long startY,
+            long startZ,
+            long endX,
+            long endY,
+            long endZ,
+            long sag,
+            long directionX,
+            long directionY,
+            long directionZ,
+            int partialTick,
+            Object collisionOwner,
+            ShipEntity renderShip,
+            boolean collisionEnabled
+    ) {}
+
+    private record CachedCurve(
+            RopeCurve curve,
+            RopeFrameCache frameCache
+    ) {}
+
+    static void beginFrameCache() {
+        FRAME_CURVES.clear();
+        frameCacheThread = Thread.currentThread();
+    }
+
+    static void endFrameCache() {
+        if (frameCacheThread != Thread.currentThread()) {
+            return;
+        }
+
+        FRAME_CURVES.clear();
+        frameCacheThread = null;
+    }
+
+    private static double calculateSag(
+            Vec3 start,
+            Vec3 end,
+            float slackAmount
+    ) {
+        double distance = start.distanceTo(end);
+        double maxSag = Math.min(1.25, distance * 0.16);
+
+        double slack = Float.isFinite(slackAmount)
+                ? Math.max(0.0, Math.min(1.0, slackAmount))
+                : 0.0;
+
+        return maxSag * slack;
+    }
+
+    private static CachedCurve getOrCreateCurve(
+            Vec3 start,
+            Vec3 end,
+            double sag,
+            Vec3 sagDirection,
+            BlockGetter collisionBlocks,
+            ShipEntity renderShip,
+            float partialTick
+    ) {
+        Vec3 sagAxis = sagDirection == null
+                || sagDirection.lengthSqr() < 0.000001
+                ? new Vec3(0.0, -1.0, 0.0)
+                : sagDirection.normalize();
+
+        boolean useCache = frameCacheThread == Thread.currentThread();
+
+        Object collisionOwner = renderShip != null
+                ? renderShip
+                : collisionBlocks;
+
+        CurveKey key = new CurveKey(
+                Double.doubleToLongBits(start.x),
+                Double.doubleToLongBits(start.y),
+                Double.doubleToLongBits(start.z),
+
+                Double.doubleToLongBits(end.x),
+                Double.doubleToLongBits(end.y),
+                Double.doubleToLongBits(end.z),
+
+                Double.doubleToLongBits(sag),
+
+                Double.doubleToLongBits(sagAxis.x),
+                Double.doubleToLongBits(sagAxis.y),
+                Double.doubleToLongBits(sagAxis.z),
+
+                Float.floatToIntBits(partialTick),
+
+                collisionOwner,
+                renderShip,
+                collisionBlocks != null
+        );
+
+        if (useCache) {
+            CachedCurve cached = FRAME_CURVES.get(key);
+
+            if (cached != null) {
+                return cached;
+            }
+        }
+
+        RopeCurve curve = new RopeCurve(
+                start,
+                end,
+                sag,
+                sagAxis,
+                collisionBlocks,
+                renderShip,
+                partialTick
+        );
+
+        CachedCurve created = new CachedCurve(
+                curve,
+                new RopeFrameCache(curve)
+        );
+
+        if (useCache) {
+            FRAME_CURVES.put(key, created);
+        }
+
+        return created;
+    }
+
+    /**
+     * Получение точки уже существующей кривой.
+     * Используется в том числе для вычисления положения подвесного шкива.
+     */
+    static Vec3 pointOnCurve(
+            Vec3 start,
+            Vec3 end,
+            float slackAmount,
+            Vec3 sagDirection,
+            BlockGetter collisionBlocks,
+            ShipEntity renderShip,
+            float partialTick,
+            double parameter
+    ) {
+        if (start.distanceToSqr(end) < 0.001 * 0.001) {
+            return null;
+        }
+
+        CachedCurve cached = getOrCreateCurve(
+                start,
+                end,
+                calculateSag(start, end, slackAmount),
+                sagDirection,
+                collisionBlocks,
+                renderShip,
+                partialTick
+        );
+
+        return cached.curve().pointAtParameter(parameter);
+    }
     private RopeMeshRenderer() {}
 
     // =========================================================
@@ -56,18 +219,23 @@ final class RopeMeshRenderer {
         double distance = start.distanceTo(end);
         if (distance < 0.001) return;
 
-        double maxSag = Math.min(1.25, distance * 0.16);
-        double sag = maxSag * Math.max(0.0f, Math.min(1.0f, slackAmount));
+        double sag = calculateSag(start, end, slackAmount);
 
-        RopeCurve curve = new RopeCurve(
-                start, end, sag, sagDirection,
-                collisionBlocks, renderShip, partialTick
+        CachedCurve cached = getOrCreateCurve(
+                start,
+                end,
+                sag,
+                sagDirection,
+                collisionBlocks,
+                renderShip,
+                partialTick
         );
 
-        RopeFrameCache frameCache = new RopeFrameCache(curve);
-        double maximumCurveLength = RopeCurve.estimateFreeLength(
-                start, end, sagDirection, maxSag
-        );
+        RopeCurve curve = cached.curve();
+        RopeFrameCache frameCache = cached.frameCache();
+
+// Считаем количество сегментов по реальной длине кривой.
+        double maximumCurveLength = curve.distanceAtParameter(1.0);
 
         int spanCount = Math.max(
                 1,

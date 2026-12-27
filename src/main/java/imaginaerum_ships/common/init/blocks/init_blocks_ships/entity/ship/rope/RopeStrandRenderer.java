@@ -33,9 +33,7 @@ import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 
-import java.util.ArrayList;
-import java.util.List;
-import java.util.UUID;
+import java.util.*;
 
 @EventBusSubscriber(modid = ImaginaerumShips.MOD_ID, value = Dist.CLIENT)
 public final class RopeStrandRenderer {
@@ -47,7 +45,13 @@ public final class RopeStrandRenderer {
     private static boolean modelInfoPrinted = false;
 
     private RopeStrandRenderer() {}
+    // Один расчёт положения каждого подвесного шкива за кадр.
+    private static final Map<UUID, Vec3> SUSPENDED_PULLEY_POSITION_CACHE =
+            new HashMap<>();
 
+    // Защита от циклического вычисления связанных шкивов.
+    private static final Set<UUID> RESOLVING_SUSPENDED_PULLEYS =
+            new HashSet<>();
     // =========================================================
     // RENDER EVENT
     // =========================================================
@@ -97,7 +101,15 @@ public final class RopeStrandRenderer {
                 minecraft.renderBuffers().bufferSource();
 
         VertexConsumer ropeConsumer = buffers.getBuffer(ROPE_RENDER_TYPE);
-        boolean rendered = false;
+
+        RopeMeshRenderer.beginFrameCache();
+
+        SUSPENDED_PULLEY_POSITION_CACHE.clear();
+        RESOLVING_SUSPENDED_PULLEYS.clear();
+
+        try {
+
+            boolean rendered = false;
 
         // -----------------------------------------------------
         // RENDER EACH CONNECTION
@@ -192,6 +204,12 @@ public final class RopeStrandRenderer {
         }
 
         if (rendered) buffers.endBatch(ROPE_RENDER_TYPE);
+        } finally {
+            RopeMeshRenderer.endFrameCache();
+
+            SUSPENDED_PULLEY_POSITION_CACHE.clear();
+            RESOLVING_SUSPENDED_PULLEYS.clear();
+        }
     }
 
     // =========================================================
@@ -199,78 +217,153 @@ public final class RopeStrandRenderer {
     // =========================================================
 
     private static Vec3 resolveSuspendedPulleyPosition(
-            ClientLevel level, UUID pulleyId, float partialTick
+            ClientLevel level,
+            UUID pulleyId,
+            float partialTick
     ) {
-        RopePulleySyncPayload.Attachment attachment = null;
+        if (pulleyId == null) {
+            return null;
+        }
 
-        for (RopePulleySyncPayload.Attachment candidate : ClientRopePulleys.get()) {
-            if (candidate.id().equals(pulleyId)) {
-                attachment = candidate;
-                break;
+        // Уже вычисляли положение этого шкива в текущем кадре.
+        if (SUSPENDED_PULLEY_POSITION_CACHE.containsKey(pulleyId)) {
+            return SUSPENDED_PULLEY_POSITION_CACHE.get(pulleyId);
+        }
+
+        // Не допускаем циклического вычисления.
+        if (!RESOLVING_SUSPENDED_PULLEYS.add(pulleyId)) {
+            return null;
+        }
+
+        Vec3 result = null;
+
+        try {
+            RopePulleySyncPayload.Attachment attachment = null;
+
+            for (RopePulleySyncPayload.Attachment candidate
+                    : ClientRopePulleys.get()) {
+
+                if (candidate.id().equals(pulleyId)) {
+                    attachment = candidate;
+                    break;
+                }
             }
+
+            if (attachment == null) {
+                return null;
+            }
+
+            RopeSyncPayload.Link carrier = findCarrierLink(
+                    ClientRopeConnections.getLinks(),
+                    attachment
+            );
+
+            if (carrier == null) {
+                return null;
+            }
+
+            Vec3 start = resolveEndpoint(
+                    level,
+                    carrier.first(),
+                    carrier.second(),
+                    partialTick
+            );
+
+            Vec3 end = resolveEndpoint(
+                    level,
+                    carrier.second(),
+                    carrier.first(),
+                    partialTick
+            );
+
+            if (start == null || end == null) {
+                return null;
+            }
+
+            float slack = ClientRopeConnections.getRenderSlack(carrier);
+
+            BlockState firstState = resolveEndpointState(
+                    level, carrier.first()
+            );
+
+            BlockState secondState = resolveEndpointState(
+                    level, carrier.second()
+            );
+
+            ShipEntity ropeShip = findSharedShip(level, carrier);
+
+            Vec3 curveStart = start;
+            Vec3 curveEnd = end;
+
+            BlockGetter collisionBlocks = null;
+
+            boolean bothWorld = carrier.first().shipUuid() == null
+                    && carrier.second().shipUuid() == null;
+
+            if (ropeShip != null && ropeShip.getPlot() != null) {
+
+                Vec3 firstLocal = Vec3.atCenterOf(
+                        carrier.first().localPos()
+                );
+
+                Vec3 secondLocal = Vec3.atCenterOf(
+                        carrier.second().localPos()
+                );
+
+                Vec3 direction = secondLocal.subtract(firstLocal);
+
+                curveStart = firstLocal.add(
+                        getAttachmentOffset(firstState, direction)
+                );
+
+                curveEnd = secondLocal.add(
+                        getAttachmentOffset(secondState, direction.scale(-1.0))
+                );
+
+                if (slack > 0.001f) {
+                    collisionBlocks = new ShipBlockGetter(ropeShip);
+                }
+
+            } else if (bothWorld && slack > 0.001f) {
+                collisionBlocks = level;
+            }
+
+            double distance = curveStart.distanceTo(curveEnd);
+
+            if (distance < 0.001) {
+                return null;
+            }
+
+            Vec3 sagDirection = getSagDirection(
+                    curveStart,
+                    curveEnd,
+                    firstState,
+                    secondState
+            );
+
+            // ВАЖНО:
+            // Не создаём новую RopeCurve.
+            // Используем общую кривую из RopeMeshRenderer.
+            result = RopeMeshRenderer.pointOnCurve(
+                    curveStart,
+                    curveEnd,
+                    slack,
+                    sagDirection,
+                    collisionBlocks,
+                    ropeShip,
+                    partialTick,
+                    attachment.parameter()
+            );
+
+            return result;
+
+        } finally {
+            RESOLVING_SUSPENDED_PULLEYS.remove(pulleyId);
+
+            // Даже null кешируем, чтобы не повторять неудачный поиск
+            // одного и того же шкива в текущем кадре.
+            SUSPENDED_PULLEY_POSITION_CACHE.put(pulleyId, result);
         }
-
-        if (attachment == null) return null;
-
-        RopeSyncPayload.Link carrier = findCarrierLink(
-                ClientRopeConnections.getLinks(), attachment);
-
-        if (carrier == null) return null;
-
-        Vec3 start = resolveEndpoint(
-                level, carrier.first(), carrier.second(), partialTick);
-
-        Vec3 end = resolveEndpoint(
-                level, carrier.second(), carrier.first(), partialTick);
-
-        if (start == null || end == null) return null;
-
-        float slack = ClientRopeConnections.getRenderSlack(carrier);
-
-        BlockState firstState = resolveEndpointState(level, carrier.first());
-        BlockState secondState = resolveEndpointState(level, carrier.second());
-
-        ShipEntity ropeShip = findSharedShip(level, carrier);
-
-        Vec3 curveStart = start;
-        Vec3 curveEnd = end;
-        BlockGetter collisionBlocks = null;
-
-        boolean bothWorld = carrier.first().shipUuid() == null
-                && carrier.second().shipUuid() == null;
-
-        if (ropeShip != null && ropeShip.getPlot() != null) {
-            Vec3 firstLocal = Vec3.atCenterOf(carrier.first().localPos());
-            Vec3 secondLocal = Vec3.atCenterOf(carrier.second().localPos());
-            Vec3 direction = secondLocal.subtract(firstLocal);
-
-            curveStart = firstLocal.add(getAttachmentOffset(firstState, direction));
-
-            curveEnd = secondLocal.add(
-                    getAttachmentOffset(secondState, direction.scale(-1.0)));
-
-            if (slack > 0.001f) collisionBlocks = new ShipBlockGetter(ropeShip);
-
-        } else if (bothWorld && slack > 0.001f) {
-            collisionBlocks = level;
-        }
-
-        Vec3 line = curveEnd.subtract(curveStart);
-        double distance = line.length();
-
-        if (distance < 0.001) return null;
-
-        double sag = Math.min(1.25, distance * 0.16) * slack;
-
-        Vec3 sagDirection = getSagDirection(
-                curveStart, curveEnd, firstState, secondState);
-
-        RopeCurve curve = new RopeCurve(
-                curveStart, curveEnd, sag, sagDirection,
-                collisionBlocks, ropeShip, partialTick
-        );
-
-        return curve.pointAtParameter(attachment.parameter());
     }
 
     // =========================================================

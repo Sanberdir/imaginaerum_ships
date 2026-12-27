@@ -30,7 +30,123 @@ public final class RopeCollisionManager {
     private static final double SUPPORT_BELOW = 0.08;
     private static final double SUPPORT_SAMPLE_TOLERANCE = 0.18;
     private static final double MAX_CARRY_DISTANCE = MAX_SAG + 0.25;
+    private static final Map<Level, TickCurveCache> CURVE_CACHE =
+            Collections.synchronizedMap(new WeakHashMap<>());
 
+    private record CollisionCurveKey(
+            long startX,
+            long startY,
+            long startZ,
+            long endX,
+            long endY,
+            long endZ,
+            long sag,
+            long directionX,
+            long directionY,
+            long directionZ,
+            Object collisionOwner,
+            boolean collisionEnabled
+    ) {}
+
+    private static final class TickCurveCache {
+
+        final long gameTime;
+        final Map<CollisionCurveKey, RopeCurve> curves = new HashMap<>();
+
+        TickCurveCache(long gameTime) {
+            this.gameTime = gameTime;
+        }
+    }
+
+    private static final class CollisionBuildContext {
+
+        final Map<UUID, ResolvedEndpoint> pulleyPositions = new HashMap<>();
+
+        final Map<CollisionCurveKey, RopeCurve> curves;
+
+        CollisionBuildContext(Map<CollisionCurveKey, RopeCurve> curves) {
+            this.curves = curves;
+        }
+    }
+
+    private static CollisionBuildContext createBuildContext(Level level) {
+        long gameTime = level.getGameTime();
+
+        synchronized (CURVE_CACHE) {
+            TickCurveCache cached = CURVE_CACHE.get(level);
+
+            if (cached == null || cached.gameTime != gameTime) {
+                cached = new TickCurveCache(gameTime);
+                CURVE_CACHE.put(level, cached);
+            }
+
+            return new CollisionBuildContext(cached.curves);
+        }
+    }
+    private static RopeCurve getOrCreateCurve(
+            Level level,
+            CollisionBuildContext context,
+            Vec3 start,
+            Vec3 end,
+            double sag,
+            Vec3 sagDirection,
+            BlockGetter collisionBlocks,
+            ShipEntity sameShip
+    ) {
+        Vec3 sagAxis = sagDirection == null
+                || sagDirection.lengthSqr() < 0.000001
+                ? new Vec3(0.0, -1.0, 0.0)
+                : sagDirection.normalize();
+
+        double safeSag = Double.isFinite(sag)
+                ? Math.max(0.0, sag)
+                : 0.0;
+
+        Object collisionOwner = sameShip != null
+                ? sameShip
+                : level;
+
+        CollisionCurveKey key = new CollisionCurveKey(
+                Double.doubleToLongBits(start.x),
+                Double.doubleToLongBits(start.y),
+                Double.doubleToLongBits(start.z),
+
+                Double.doubleToLongBits(end.x),
+                Double.doubleToLongBits(end.y),
+                Double.doubleToLongBits(end.z),
+
+                Double.doubleToLongBits(safeSag),
+
+                Double.doubleToLongBits(sagAxis.x),
+                Double.doubleToLongBits(sagAxis.y),
+                Double.doubleToLongBits(sagAxis.z),
+
+                collisionOwner,
+                collisionBlocks != null && safeSag > 0.000001
+        );
+
+        synchronized (context.curves) {
+            RopeCurve cached = context.curves.get(key);
+
+            if (cached != null) {
+                return cached;
+            }
+
+            RopeCurve created = new RopeCurve(
+                    start,
+                    end,
+                    safeSag,
+                    sagAxis,
+                    collisionBlocks,
+                    null,
+                    0.0F
+            );
+
+            context.curves.put(key, created);
+
+            return created;
+        }
+    }
     private static final Map<Level, LinkCache> SERVER_LINK_CACHE =
             Collections.synchronizedMap(new WeakHashMap<>());
 
@@ -128,33 +244,71 @@ public final class RopeCollisionManager {
      * Проверяет, находится ли LivingEntity рядом с вертикальным канатом.
      */
     public static boolean isOnVerticalRope(LivingEntity entity) {
-        if (entity.isRemoved() || entity.noPhysics || entity.isSpectator() || entity.isPassenger())
+        if (entity.isRemoved()
+                || entity.noPhysics
+                || entity.isSpectator()
+                || entity.isPassenger()) {
             return false;
+        }
 
         Level level = entity.level();
         AABB contactBox = entity.getBoundingBox().inflate(0.20, 0.06, 0.20);
 
-        for (RopeSyncPayload.Link link : getLinks(level)) {
-            ResolvedEndpoint first = resolveEndpoint(level, link.first(), link.second());
-            ResolvedEndpoint second = resolveEndpoint(level, link.second(), link.first());
+        // Один контекст на всю проверку.
+        // Кривые и положения подвесных шкивов будут переиспользоваться.
+        CollisionBuildContext context = createBuildContext(level);
 
-            if (first == null || second == null) continue;
+        for (RopeSyncPayload.Link link : getLinks(level)) {
+
+            ResolvedEndpoint first = resolveEndpoint(
+                    level,
+                    link.first(),
+                    link.second(),
+                    context
+            );
+
+            ResolvedEndpoint second = resolveEndpoint(
+                    level,
+                    link.second(),
+                    link.first(),
+                    context
+            );
+
+            if (first == null || second == null) {
+                continue;
+            }
 
             Vec3 start = first.toWorld();
             Vec3 end = second.toWorld();
             Vec3 direction = end.subtract(start);
 
             double vertical = Math.abs(direction.y);
-            double horizontal = Math.sqrt(direction.x * direction.x + direction.z * direction.z);
+
+            double horizontal = Math.sqrt(
+                    direction.x * direction.x
+                            + direction.z * direction.z
+            );
 
             // Разрешаем лазать только по преимущественно вертикальным канатам.
-            if (vertical < 0.25 || horizontal > vertical * 0.45) continue;
+            if (vertical < 0.25 || horizontal > vertical * 0.45) {
+                continue;
+            }
 
             List<AABB> ropeBoxes = new ArrayList<>();
-            appendLinkBoxes(level, link, contactBox, ropeBoxes);
 
-            for (AABB ropeBox : ropeBoxes)
-                if (ropeBox.intersects(contactBox)) return true;
+            appendLinkBoxes(
+                    level,
+                    link,
+                    contactBox,
+                    ropeBoxes,
+                    context
+            );
+
+            for (AABB ropeBox : ropeBoxes) {
+                if (ropeBox.intersects(contactBox)) {
+                    return true;
+                }
+            }
         }
 
         return false;
@@ -323,13 +477,26 @@ public final class RopeCollisionManager {
 
     public static List<AABB> getCollisionBoxes(Level level, AABB query) {
         List<RopeSyncPayload.Link> links = getLinks(level);
-        if (links.isEmpty()) return List.of();
+
+        if (links.isEmpty()) {
+            return List.of();
+        }
 
         AABB search = query.inflate(0.02);
+
         List<AABB> result = new ArrayList<>();
 
-        for (RopeSyncPayload.Link link : links)
-            appendLinkBoxes(level, link, search, result);
+        CollisionBuildContext context = createBuildContext(level);
+
+        for (RopeSyncPayload.Link link : links) {
+            appendLinkBoxes(
+                    level,
+                    link,
+                    search,
+                    result,
+                    context
+            );
+        }
 
         return result;
     }
@@ -368,6 +535,9 @@ public final class RopeCollisionManager {
         synchronized (SERVER_LINK_CACHE) {
             SERVER_LINK_CACHE.remove(level);
         }
+        synchronized (CURVE_CACHE) {
+            CURVE_CACHE.remove(level);
+        }
     }
 
     // =========================================================
@@ -400,10 +570,20 @@ public final class RopeCollisionManager {
     // =========================================================
 
     private static void appendLinkBoxes(
-            Level level, RopeSyncPayload.Link link, AABB search, List<AABB> result) {
+            Level level,
+            RopeSyncPayload.Link link,
+            AABB search,
+            List<AABB> result,
+            CollisionBuildContext context
+    ){
 
-        ResolvedEndpoint first = resolveEndpoint(level, link.first(), link.second());
-        ResolvedEndpoint second = resolveEndpoint(level, link.second(), link.first());
+        ResolvedEndpoint first = resolveEndpoint(
+                level, link.first(), link.second(), context
+        );
+
+        ResolvedEndpoint second = resolveEndpoint(
+                level, link.second(), link.first(), context
+        );
 
         if (first == null || second == null) return;
 
@@ -437,9 +617,16 @@ public final class RopeCollisionManager {
                 ? new ShipBlockGetter(sameShip)
                 : level;
 
-        RopeCurve curve = new RopeCurve(
-                curveStart, curveEnd, maxSag * slack, sagDirection,
-                collisionBlocks, null, 0.0F);
+        RopeCurve curve = getOrCreateCurve(
+                level,
+                context,
+                curveStart,
+                curveEnd,
+                maxSag * slack,
+                sagDirection,
+                collisionBlocks,
+                sameShip
+        );
 
         Vec3 previous = curve.pointAtParameter(0.0);
         if (sameShip != null) previous = sameShip.localToWorldPhysics(previous);
@@ -460,13 +647,19 @@ public final class RopeCollisionManager {
     private static ResolvedEndpoint resolveEndpoint(
             Level level,
             RopeSyncPayload.Endpoint endpoint,
-            RopeSyncPayload.Endpoint otherEndpoint
+            RopeSyncPayload.Endpoint otherEndpoint,
+            CollisionBuildContext context
     ) {
         // Подвесной шкив — виртуальная точка на другом канате.
-        if (endpoint.isSuspendedPulley())
-            return resolveSuspendedPulley(level, endpoint);
+        if (endpoint.isSuspendedPulley()) {
+            return resolveSuspendedPulley(level, endpoint, context);
+        }
 
-        Vec3 otherWorldPosition = resolveEndpointCenter(level, otherEndpoint);
+        Vec3 otherWorldPosition = resolveEndpointCenter(
+                level,
+                otherEndpoint,
+                context
+        );
         if (otherWorldPosition == null) return null;
 
         if (endpoint.shipUuid() != null) {
@@ -495,7 +688,37 @@ public final class RopeCollisionManager {
     }
     private static ResolvedEndpoint resolveSuspendedPulley(
             Level level,
-            RopeSyncPayload.Endpoint endpoint
+            RopeSyncPayload.Endpoint endpoint,
+            CollisionBuildContext context
+    ) {
+        if (!endpoint.isSuspendedPulley()) {
+            return null;
+        }
+
+        UUID pulleyId = endpoint.pulleyId();
+
+        if (pulleyId == null) {
+            return null;
+        }
+
+        if (context.pulleyPositions.containsKey(pulleyId)) {
+            return context.pulleyPositions.get(pulleyId);
+        }
+
+        ResolvedEndpoint result = resolveSuspendedPulleyUncached(
+                level,
+                endpoint,
+                context
+        );
+
+        context.pulleyPositions.put(pulleyId, result);
+
+        return result;
+    }
+    private static ResolvedEndpoint resolveSuspendedPulleyUncached(
+            Level level,
+            RopeSyncPayload.Endpoint endpoint,
+            CollisionBuildContext context
     ) {
         if (!endpoint.isSuspendedPulley()) return null;
 
@@ -540,10 +763,18 @@ public final class RopeCollisionManager {
         }
 
         ResolvedEndpoint first = resolveEndpoint(
-                level, carrier.first(), carrier.second());
+                level,
+                carrier.first(),
+                carrier.second(),
+                context
+        );
 
         ResolvedEndpoint second = resolveEndpoint(
-                level, carrier.second(), carrier.first());
+                level,
+                carrier.second(),
+                carrier.first(),
+                context
+        );
 
         if (first == null || second == null) return null;
 
@@ -571,14 +802,15 @@ public final class RopeCollisionManager {
                 ? new ShipBlockGetter(sameShip)
                 : level;
 
-        RopeCurve carrierCurve = new RopeCurve(
+        RopeCurve carrierCurve = getOrCreateCurve(
+                level,
+                context,
                 curveStart,
                 curveEnd,
                 sag,
                 getSagDirection(curveStart, curveEnd, first.state, second.state),
                 collisionBlocks,
-                null,
-                0.0F
+                sameShip
         );
 
         Vec3 pulleyPosition = carrierCurve.pointAtParameter(parameter);
@@ -587,7 +819,6 @@ public final class RopeCollisionManager {
         // Для остальных случаев используем мировые координаты.
         return new ResolvedEndpoint(sameShip, pulleyPosition, null);
     }
-
     private static RopeSyncPayload.Link findCarrierLink(
             List<RopeSyncPayload.Link> links,
             RopePulleySyncPayload.Attachment attachment
@@ -610,10 +841,16 @@ public final class RopeCollisionManager {
 
     private static Vec3 resolveEndpointCenter(
             Level level,
-            RopeSyncPayload.Endpoint endpoint
-    ) {
+            RopeSyncPayload.Endpoint endpoint,
+            CollisionBuildContext context
+    ){
         if (endpoint.isSuspendedPulley()) {
-            ResolvedEndpoint resolved = resolveSuspendedPulley(level, endpoint);
+            ResolvedEndpoint resolved = resolveSuspendedPulley(
+                    level,
+                    endpoint,
+                    context
+            );
+
             return resolved == null ? null : resolved.toWorld();
         }
 
